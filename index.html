@@ -3346,6 +3346,106 @@ async function loadSqueezeD(symList) {
   }
 }
 
+// ── SQUEEZE 1H — TTM Squeeze Momentum con velas de 1 hora ──
+// Se calcula en el navegador con las velas de 60 min de Yahoo Finance
+// (mismos proxies CORS que el suplemento Máx/Mín). Mismos parámetros que el
+// diario: Bollinger 20/2 vs Keltner 20/1.5 (ATR simple) y momentum = regresión
+// lineal de 20 barras sobre (close - promedio(medio HH/LL, SMA close)).
+var squeezeHData = {};        // { symbol: {sqzOn, sqzOff, sqzMom, sqzMomPrev, t} } | {fail:true, t}
+var squeezeHInFlight = false;
+var SQZH_TTL = 10*60*1000;    // se recalcula cada 10 min
+var SQZH_RETRY = 5*60*1000;   // los que fallaron se reintentan a los 5 min
+
+function sqzSMA(a, i, n){ var s=0; for (var k=i-n+1;k<=i;k++) s+=a[k]; return s/n; }
+function sqzStd(a, i, n){ var m=sqzSMA(a,i,n), s=0; for (var k=i-n+1;k<=i;k++) s+=(a[k]-m)*(a[k]-m); return Math.sqrt(s/n); }
+function sqzLinreg(y){ // valor de la recta de regresión en el último punto
+  var n=y.length, sx=0, sy=0, sxy=0, sxx=0;
+  for (var i=0;i<n;i++){ sx+=i; sy+=y[i]; sxy+=i*y[i]; sxx+=i*i; }
+  var slope=(n*sxy-sx*sy)/(n*sxx-sx*sx), icpt=(sy-slope*sx)/n;
+  return icpt+slope*(n-1);
+}
+
+function computeSqueezeFromCandles(H, L, C) {
+  var N = 20, n = C.length;
+  if (n < N*2+2) return null;
+  var tr = [];
+  for (var i=0;i<n;i++) tr.push(i===0 ? H[i]-L[i] : Math.max(H[i]-L[i], Math.abs(H[i]-C[i-1]), Math.abs(L[i]-C[i-1])));
+  function sqzOnAt(i){
+    var basis=sqzSMA(C,i,N), dev=2*sqzStd(C,i,N);
+    var ma=basis, rng=sqzSMA(tr,i,N)*1.5;
+    return (basis-dev > ma-rng) && (basis+dev < ma+rng);
+  }
+  function momAt(i){
+    var y=[];
+    for (var k=i-N+1;k<=i;k++){
+      var hh=-Infinity, ll=Infinity;
+      for (var j=k-N+1;j<=k;j++){ if(H[j]>hh) hh=H[j]; if(L[j]<ll) ll=L[j]; }
+      y.push(C[k] - ((hh+ll)/2 + sqzSMA(C,k,N))/2);
+    }
+    return sqzLinreg(y);
+  }
+  var last=n-1, onNow=sqzOnAt(last), onPrev=sqzOnAt(last-1);
+  return { sqzOn: onNow, sqzOff: (!onNow && onPrev), sqzMom: momAt(last), sqzMomPrev: momAt(last-1) };
+}
+
+function fetchYahooCandles1H(yahooSym) {
+  var url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(yahooSym) + '?range=1mo&interval=60m';
+  var attempts = HL_PROXIES.map(function(proxy){
+    return fetch(proxy.build(url), {signal: AbortSignal.timeout(8000)})
+      .then(function(r){ if(!r.ok) throw new Error(proxy.name+' → HTTP '+r.status); return r.json(); })
+      .then(function(data){
+        var res = data && data.chart && data.chart.result && data.chart.result[0];
+        var q = res && res.indicators && res.indicators.quote && res.indicators.quote[0];
+        if (!q || !q.close) throw new Error(proxy.name+' → sin velas');
+        return q;
+      });
+  });
+  return Promise.any(attempts).catch(function(){ return null; });
+}
+
+async function fetchSqueezeH(sym) {
+  var q = await fetchYahooCandles1H(resolveYahooSymbol(sym));
+  if (!q) return null;
+  var H=[], L=[], C=[];
+  for (var i=0;i<q.close.length;i++){
+    if (q.high[i]==null || q.low[i]==null || q.close[i]==null) continue;
+    H.push(q.high[i]); L.push(q.low[i]); C.push(q.close[i]);
+  }
+  return computeSqueezeFromCandles(H, L, C);
+}
+
+async function ensureSqueezeH(symList) {
+  if (!symList || !symList.length || squeezeHInFlight) return;
+  var now = Date.now();
+  var pending = symList.filter(function(sym){
+    var e = squeezeHData[sym];
+    if (!e) return true;
+    return now - e.t > (e.fail ? SQZH_RETRY : SQZH_TTL);
+  });
+  if (!pending.length) return;
+  squeezeHInFlight = true;
+  try {
+    var BATCH = 10;
+    for (var i=0; i<pending.length; i+=BATCH) {
+      var batch = pending.slice(i, i+BATCH);
+      var results = await Promise.all(batch.map(function(sym){ return fetchSqueezeH(sym).catch(function(){ return null; }); }));
+      results.forEach(function(r, idx){
+        squeezeHData[batch[idx]] = r ? Object.assign({t: Date.now()}, r) : {fail: true, t: Date.now()};
+      });
+      if (typeof renderTech === 'function' && document.getElementById('techBody')) renderTech();
+    }
+  } finally {
+    squeezeHInFlight = false;
+  }
+}
+
+function squeezeHCell(d) {
+  var s = squeezeHData[d.symbol];
+  if (!s) return '<span style="color:var(--text-dim)">…</span>';
+  if (s.fail) return '<span style="color:var(--text-dim)">--</span>';
+  return squeezeDotBar(s.sqzOn, s.sqzOff, s.sqzMom, s.sqzMomPrev);
+}
+
 // ── SUPLEMENTO: Máx/Mín diario y de 52 semanas vía Yahoo Finance ──
 // El backend propio no siempre expone estos campos. Se completan con
 // el endpoint de velas (chart) de Yahoo Finance, que trae esos datos
@@ -3794,6 +3894,7 @@ function renderTech(){
       '<td>'+(d.volWeek!=null?fv(d.volWeek):'<span style="color:var(--text-dim)">--</span>')+'</td>'+
       '<td>'+(d.avgVolWeek!=null?fv(d.avgVolWeek):'<span style="color:var(--text-dim)">--</span>')+'</td>'+
       '<td>'+squeezeCell(d)+'</td>'+
+      '<td>'+squeezeHCell(d)+'</td>'+
       '<td style="color:var(--text-dim)" title="'+(d.beta!=null?'Beta Yahoo':(d.betaCalc!=null?'Beta calculado localmente (Yahoo no lo provee)':''))+'">'+(d.beta!=null?f2(d.beta):(d.betaCalc!=null?f2(d.betaCalc)+'*':'--'))+'</td>'+
       '<td style="color:var(--text-dim)">'+(d.volAnnualized!=null?f2(d.volAnnualized)+'%':'--')+'</td>'+
       '<td style="text-align:center">'+priceAlertBtn(d.symbol)+'</td>'+
@@ -3848,13 +3949,13 @@ function renderTech(){
         '<span style="font-family:var(--mono);font-size:11px;color:var(--green);margin-left:6px">▲'+upC+'</span>' +
         '<span style="font-family:var(--mono);font-size:11px;color:var(--red)">▼'+dnC+'</span>' +
       '</div>' +
-      '<div class="tbl-wrap" style="border-radius:0 0 2px 2px"><table class="dt tech" style="min-width:760px">' +
+      '<div class="tbl-wrap" style="border-radius:0 0 2px 2px"><table class="dt tech" style="min-width:860px">' +
         '<thead><tr>' +
           '<th style="width:70px" title="Símbolo del activo. La barra de color indica el sector.">Ticker</th><th style="width:58px" title="Último precio. Verde si sube en el día, rojo si baja.">Precio</th><th style="width:50px" title="Variación del precio respecto al cierre anterior.">% Día</th>' +
           '<th style="width:40px" title="De 0 a 100. Menos de 30 = sobrevendido (posible rebote). Más de 70 = sobrecomprado (posible corrección).">RSI</th><th style="width:40px" title="Fuerza de la tendencia, no su dirección. Menos de 20 = sin tendencia, 25-50 = fuerte, más de 50 = muy fuerte.">ADX</th><th style="width:54px" title="Distancia del precio a su media móvil de 50 ruedas. Positivo = está por encima de la media.">EMA50%</th><th style="width:60px" title="Distancia del precio a su media móvil de 200 ruedas (tendencia de largo plazo).">EMA200%</th>' +
           '<th style="width:50px" title="Volumen de hoy: cantidad de acciones operadas en el día.">Vol</th><th style="width:50px" title="Volumen diario promedio de las últimas 20 ruedas. Sirve para ver si hoy se opera más o menos de lo normal.">Vol20</th>' +
           '<th style="width:54px" title="Volumen acumulado en la semana en curso.">VolSem</th><th style="width:62px" title="Volumen semanal promedio de las últimas semanas.">Vol20Sem</th>' +
-          '<th style="width:100px" title="Compresión de volatilidad (TTM Squeeze) en velas diarias. Punto amarillo = comprimido, celeste = recién liberado, gris = sin squeeze. Barra verde = impulso alcista, roja = bajista.">Squeeze D</th><th style="width:38px" title="Sensibilidad frente al mercado (SPY o Merval). 1 = se mueve igual; mayor a 1 = más agresivo; menor a 1 = más defensivo. El * indica beta calculado localmente.">Beta</th><th style="width:46px" title="Volatilidad anualizada (últimas 20 ruedas). Cuanto más alto, más oscila el precio y más riesgo tiene.">Volat</th><th style="width:34px;text-align:center" title="Alerta de precio (opcional): tocá la campana para que te avisemos cuando el ticker llegue al precio que elijas.">🔔</th>' +
+          '<th style="width:100px" title="Compresión de volatilidad (TTM Squeeze) en velas diarias. Punto amarillo = comprimido, celeste = recién liberado, gris = sin squeeze. Barra verde = impulso alcista, roja = bajista.">Squeeze D</th><th style="width:100px" title="TTM Squeeze Momentum calculado con velas de 1 HORA (mismos parámetros que el diario: BB 20/2 vs Keltner 20/1.5). Punto amarillo = comprimido, celeste = recién liberado, gris = sin squeeze. Barra verde = impulso alcista, roja = bajista.">Squeeze 1H</th><th style="width:38px" title="Sensibilidad frente al mercado (SPY o Merval). 1 = se mueve igual; mayor a 1 = más agresivo; menor a 1 = más defensivo. El * indica beta calculado localmente.">Beta</th><th style="width:46px" title="Volatilidad anualizada (últimas 20 ruedas). Cuanto más alto, más oscila el precio y más riesgo tiene.">Volat</th><th style="width:34px;text-align:center" title="Alerta de precio (opcional): tocá la campana para que te avisemos cuando el ticker llegue al precio que elijas.">🔔</th>' +
         '</tr></thead>' +
         '<tbody>' + secData.map(makeRow).join('') + '</tbody>' +
       '</table></div></div>';
@@ -3884,6 +3985,7 @@ function renderTech(){
     techTable.style.display = 'none';
   }
   wrapper.innerHTML = html || '<div style="color:var(--text-dim);padding:30px;font-family:var(--mono);text-align:center">SIN DATOS — INICIÁ EL SERVIDOR Y CARGÁ TICKERS</div>';
+  if (typeof ensureSqueezeH === 'function') ensureSqueezeH(filtered.map(function(d){ return d.symbol; }));
 }
 
 // ── MERVAL DETECTION ──────────────────────────────
