@@ -3388,18 +3388,36 @@ function computeSqueezeFromCandles(H, L, C) {
   return { sqzOn: onNow, sqzOff: (!onNow && onPrev), sqzMom: momAt(last), sqzMomPrev: momAt(last-1) };
 }
 
+var sqzHBestProxy = 0;   // índice del proxy que ganó la última vez: se prueba primero
+var SQZH_CACHE_KEY = 'sqzH_cache_v1';
+
+function sqzHFetchVia(proxy, url) {
+  return fetch(proxy.build(url), {signal: AbortSignal.timeout(6000)})
+    .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+    .then(function(data){
+      var res = data && data.chart && data.chart.result && data.chart.result[0];
+      var q = res && res.indicators && res.indicators.quote && res.indicators.quote[0];
+      if (!q || !q.close) throw new Error('sin velas');
+      return q;
+    });
+}
+
+// Pide primero al proxy más rápido; si no contesta en 1,2 s lanza el resto en paralelo (hedging).
 function fetchYahooCandles1H(yahooSym) {
   var url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(yahooSym) + '?range=1mo&interval=60m';
-  var attempts = HL_PROXIES.map(function(proxy){
-    return fetch(proxy.build(url), {signal: AbortSignal.timeout(8000)})
-      .then(function(r){ if(!r.ok) throw new Error(proxy.name+' → HTTP '+r.status); return r.json(); })
-      .then(function(data){
-        var res = data && data.chart && data.chart.result && data.chart.result[0];
-        var q = res && res.indicators && res.indicators.quote && res.indicators.quote[0];
-        if (!q || !q.close) throw new Error(proxy.name+' → sin velas');
-        return q;
-      });
+  var first = sqzHBestProxy, n = HL_PROXIES.length;
+  var attempts = [];
+  function tag(i){ return sqzHFetchVia(HL_PROXIES[i], url).then(function(q){ sqzHBestProxy = i; return q; }); }
+  attempts.push(tag(first));
+  var hedge = new Promise(function(resolve, reject){
+    setTimeout(function(){
+      var rest = [];
+      for (var i=0;i<n;i++) if (i!==first) rest.push(tag(i));
+      Promise.any(rest).then(resolve, reject);
+    }, 1200);
   });
+  // si el primero falla rápido, el hedge igual arranca a los 1,2 s
+  attempts.push(hedge);
   return Promise.any(attempts).catch(function(){ return null; });
 }
 
@@ -3414,6 +3432,33 @@ async function fetchSqueezeH(sym) {
   return computeSqueezeFromCandles(H, L, C);
 }
 
+// Caché local: al abrir se muestran los últimos valores al instante y se refrescan en segundo plano.
+(function(){
+  try {
+    var raw = localStorage.getItem(SQZH_CACHE_KEY);
+    if (raw) { var o = JSON.parse(raw); Object.keys(o).forEach(function(k){ if (o[k] && !squeezeHData[k]) squeezeHData[k] = o[k]; }); }
+  } catch(e) {}
+})();
+function sqzHSaveCache() {
+  try {
+    var out = {};
+    Object.keys(squeezeHData).forEach(function(k){ if (!squeezeHData[k].fail) out[k] = squeezeHData[k]; });
+    localStorage.setItem(SQZH_CACHE_KEY, JSON.stringify(out));
+  } catch(e) {}
+}
+
+// Repintado agrupado (máx. ~1 cada 300 ms) en vez de redibujar la tabla por cada tanda
+var sqzHRepaintTimer = null;
+function sqzHRepaint() {
+  if (sqzHRepaintTimer) return;
+  sqzHRepaintTimer = setTimeout(function(){
+    sqzHRepaintTimer = null;
+    if (typeof renderTech === 'function' && document.getElementById('techBody')) renderTech();
+  }, 300);
+}
+
+// Pool deslizante: siempre hay SQZH_WORKERS pedidos en vuelo, sin esperar a que termine una tanda entera
+var SQZH_WORKERS = 24;
 async function ensureSqueezeH(symList) {
   if (!symList || !symList.length || squeezeHInFlight) return;
   var now = Date.now();
@@ -3424,18 +3469,26 @@ async function ensureSqueezeH(symList) {
   });
   if (!pending.length) return;
   squeezeHInFlight = true;
-  try {
-    var BATCH = 10;
-    for (var i=0; i<pending.length; i+=BATCH) {
-      var batch = pending.slice(i, i+BATCH);
-      var results = await Promise.all(batch.map(function(sym){ return fetchSqueezeH(sym).catch(function(){ return null; }); }));
-      results.forEach(function(r, idx){
-        squeezeHData[batch[idx]] = r ? Object.assign({t: Date.now()}, r) : {fail: true, t: Date.now()};
-      });
-      if (typeof renderTech === 'function' && document.getElementById('techBody')) renderTech();
+  var idx = 0;
+  async function worker() {
+    while (idx < pending.length) {
+      var sym = pending[idx++];
+      var r = null;
+      try { r = await fetchSqueezeH(sym); } catch(e) {}
+      if (r) squeezeHData[sym] = Object.assign({t: Date.now()}, r);
+      else if (!squeezeHData[sym]) squeezeHData[sym] = {fail: true, t: Date.now()};
+      else squeezeHData[sym].t = Date.now() - SQZH_TTL + SQZH_RETRY; // conserva el valor viejo y reintenta pronto
+      sqzHRepaint();
     }
+  }
+  try {
+    var ws = [];
+    for (var w=0; w<Math.min(SQZH_WORKERS, pending.length); w++) ws.push(worker());
+    await Promise.all(ws);
   } finally {
     squeezeHInFlight = false;
+    sqzHSaveCache();
+    sqzHRepaint();
   }
 }
 
