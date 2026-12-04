@@ -3385,7 +3385,7 @@ function computeSqueezeFromCandles(H, L, C) {
     return sqzLinreg(y);
   }
   var last=n-1, onNow=sqzOnAt(last), onPrev=sqzOnAt(last-1);
-  return { sqzOn: onNow, sqzOff: (!onNow && onPrev), sqzMom: momAt(last), sqzMomPrev: momAt(last-1) };
+  return { sqzOn: onNow, sqzOff: !onNow, sqzMom: momAt(last), sqzMomPrev: momAt(last-1) };
 }
 
 var sqzHBestProxy = 0;   // índice del proxy que ganó la última vez: se prueba primero
