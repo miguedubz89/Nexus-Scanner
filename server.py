@@ -2445,7 +2445,37 @@ _UNI_LOCK = threading.Lock()
 
 
 # ── N: base, pivot y ruptura ─────────────────────────────────────────────────────────────────────────────────────
-def _base_info(hist):
+# ── Volumen de hoy proyectado al cierre ───────────────────────────────────────────────────────────────────────────
+# Durante la rueda el volumen de la vela de hoy es PARCIAL: comparado con el promedio de 50 ruedas completas, una
+# ruptura real parecía "sin volumen" hasta la tarde. Curva acumulada típica (aproximada, en U): fracción de la rueda
+# transcurrida → fracción del volumen del día que ya se operó. Se usa para proyectar el volumen al cierre.
+_VOL_CURVE = [(0.0, 0.0), (0.077, 0.18), (0.231, 0.31), (0.385, 0.42), (0.538, 0.51), (0.692, 0.60),
+              (0.846, 0.72), (0.923, 0.82), (1.0, 1.0)]
+
+
+def _session_vol_fraction(symbol, hist):
+    """Fracción del volumen diario que ya debería haberse operado (1.0 = vela completa / mercado cerrado)."""
+    try:
+        mk = _sym_market(symbol)
+        if mk is None:
+            return 1.0
+        now = _now_local(mk)
+        if _last_row_date(hist) != now.date() or now.weekday() >= 5:
+            return 1.0                                   # la última vela no es la de hoy: ya está completa
+        mins = now.hour * 60 + now.minute
+        o, c = mk[1] * 60 + mk[2], mk[3] * 60
+        if mins >= c or mins <= o:
+            return 1.0
+        t = (mins - o) / float(c - o)
+        for (t0, f0), (t1, f1) in zip(_VOL_CURVE, _VOL_CURVE[1:]):
+            if t0 <= t <= t1:
+                return f0 + (f1 - f0) * (t - t0) / (t1 - t0)
+        return 1.0
+    except Exception:
+        return 1.0
+
+
+def _base_info(hist, vol_frac=1.0):
     """Detecta la base actual y el pivot (máximo de la base) con reglas de O'Neil:
        · plana  = 5+ semanas con profundidad <= 15%      · taza = 7+ semanas con profundidad 15-35%
        · profunda (35-50%) o rota (>50%) = base no válida
@@ -2510,8 +2540,17 @@ def _base_info(hist):
             if lo > 0:
                 prior = round((pivot / lo - 1) * 100, 1)
         base50 = V[-51:-1] if n > 51 else V[:-1]
-        bvol = float(V[-1] / np.mean(base50)) if (len(base50) and np.mean(base50) > 0) else None
-        vdry = float(np.mean(V[-10:]) / np.mean(V[-50:])) if (n >= 50 and np.mean(V[-50:]) > 0) else None
+        partial = vol_frac is not None and vol_frac < 0.999        # la vela de hoy está en curso
+        bvol = None
+        if len(base50) and np.mean(base50) > 0:
+            if not partial:
+                bvol = float(V[-1] / np.mean(base50))
+            elif vol_frac >= 0.15:                                  # proyectado al cierre; antes de eso no hay base para juzgar
+                bvol = float((V[-1] / vol_frac) / np.mean(base50))
+        if partial:                                                 # sequedad de volumen: solo ruedas completas
+            vdry = float(np.mean(V[-11:-1]) / np.mean(V[-51:-1])) if (n >= 52 and np.mean(V[-51:-1]) > 0) else None
+        else:
+            vdry = float(np.mean(V[-10:]) / np.mean(V[-50:])) if (n >= 50 and np.mean(V[-50:]) > 0) else None
         tight = float((np.nanmax(H[-10:]) - np.nanmin(L[-10:])) / close * 100) if close > 0 else None
         return {
             'pivot': round(pivot, 4), 'pivotDist': round(pdist, 1), 'baseState': state, 'basePattern': pattern,
@@ -2519,6 +2558,8 @@ def _base_info(hist):
             'priorRun': prior, 'tight10': round(tight, 1) if tight is not None else None,
             'volDryUp': round(vdry, 2) if vdry is not None else None,
             'breakoutVol': round(bvol, 2) if bvol is not None else None,
+            'breakoutVolProj': bool(partial and bvol is not None),
+            'stopPrice': round(pivot * 0.925, 2),                 # O'Neil: vender si cae 7-8% bajo el punto de compra
         }
     except Exception:
         return {}
@@ -2547,9 +2588,37 @@ def _rs_line_info(symbol, close_series):
         return {}
 
 
+def _trend_template(hist):
+    """Plantilla de tendencia de Minervini (etapa 2): 7 condiciones sobre medias de 50/150/200 y distancia a máx/mín 52s.
+    Devuelve {'trendTpl': cuántas cumple (0-7), 'trendTplOk': las cumple todas}. Solo informativo en el scanner."""
+    try:
+        c = hist['Close'].astype(float).dropna()
+        if len(c) < 223:
+            return {}
+        lo52 = float(hist['Low'].astype(float).iloc[-252:].min())
+        hi52 = float(hist['High'].astype(float).iloc[-252:].max())
+        s50, s150 = c.rolling(50).mean(), c.rolling(150).mean()
+        s200 = c.rolling(200).mean()
+        px = float(c.iloc[-1])
+        conds = [
+            px > float(s150.iloc[-1]) and px > float(s200.iloc[-1]),
+            float(s150.iloc[-1]) > float(s200.iloc[-1]),
+            float(s200.iloc[-1]) > float(s200.iloc[-22]),                    # media de 200 subiendo hace >= 1 mes
+            float(s50.iloc[-1]) > float(s150.iloc[-1]) and float(s50.iloc[-1]) > float(s200.iloc[-1]),
+            px > float(s50.iloc[-1]),
+            lo52 > 0 and px >= lo52 * 1.30,                                  # >= 30% sobre el mínimo de 52s
+            hi52 > 0 and px >= hi52 * 0.75,                                  # a <= 25% del máximo de 52s
+        ]
+        n = sum(bool(x) for x in conds)
+        return {'trendTpl': n, 'trendTplOk': n == 7}
+    except Exception:
+        return {}
+
+
 def _canslim_tech(symbol, hist, close_series, price, avg_vol50):
     out = {}
-    out.update(_base_info(hist))
+    out.update(_base_info(hist, _session_vol_fraction(symbol, hist)))
+    out.update(_trend_template(hist))
     out.update(_rs_line_info(symbol, close_series))
     try:
         out['avgDollarVol'] = int(avg_vol50 * price) if (avg_vol50 and price) else None
@@ -2896,7 +2965,7 @@ def _clean_log_rows(rows):
             if not s or not _SYM_RE.match(s) or p is None or sc is None:
                 continue
             lv = {k: _num((r.get('l') or {}).get(k)) for k in 'CANSLIM'}
-            out.append({'s': s, 'p': p, 'sc': sc, 'r': str(r.get('r', ''))[:10], 'l': lv})
+            out.append({'s': s, 'p': p, 'sc': sc, 'r': str(r.get('r', ''))[:10], 'l': lv, 'v': int(_num(r.get('v')) or 1)})
         except Exception:
             continue
     return out
@@ -2944,7 +3013,7 @@ def _canslim_stats(docs, prices, horizons=(20, 60, 120)):
             i0 = int(s.index.searchsorted(d0))
             sc = r.get('sc') or 0
             band = '80-100' if sc >= 80 else ('60-79' if sc >= 60 else ('40-59' if sc >= 40 else '0-39'))
-            keys = ['calificación: ' + r.get('r', '?'), 'puntaje: ' + band]
+            keys = ['calificación: ' + r.get('r', '?'), ('puntaje: ' if int(r.get('v') or 1) == 1 else 'puntaje v%d: ' % int(r['v'])) + band]   # v2 = M fuera del puntaje
             for L, v in (r.get('l') or {}).items():
                 if v is not None:
                     keys.append('%s %s' % (L, 'verde' if v >= 1 else ('amarillo' if v >= 0.5 else 'rojo')))
