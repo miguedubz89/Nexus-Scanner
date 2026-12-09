@@ -5695,8 +5695,10 @@ var CANSLIM_CFG = {
   lRs: 80, lRsOk: 70, lGroupMin: 33, lRsLine: -10,
   // I
   iMin: 30, iOk: 15, iCrowded: 90, iMinDollarVol: 5e6,
-  // peso de cada letra en el puntaje (suman 100): C y L son las más determinantes en O'Neil, y M manda sobre todas
-  W: { C: 20, A: 10, N: 15, S: 10, L: 20, I: 5, M: 20 }
+  // peso de cada letra de la ACCIÓN (suman 80 y se reescalan a 100): C y L son las más determinantes en O'Neil.
+  // M (mercado) NO suma al puntaje: es igual para todas las acciones, así que funciona como filtro/semáforo aparte.
+  W: { C: 20, A: 10, N: 15, S: 10, L: 20, I: 5, M: 0 },
+  WSUM: 80
 };
 
 // ── Universo fijo (S&P 500 + extras) calculado en el server: RS Rating, fuerza del grupo y amplitud ──
@@ -5885,11 +5887,13 @@ function canslimScore(d) {
         nTip += ' | Pivot $' + d.pivot + ': precio ' + P(d.pivotDist) + ' (' + st + ')';
         if (d.priorRun != null) nTip += ' | avance previo ' + P(d.priorRun) + (priorOk ? '' : ' ✗ (la base debería formarse tras +' + K.nPrior + '%)');
         if (d.tight10 != null && d.volDryUp != null && d.tight10 <= 6 && d.volDryUp < 0.8 && validBase) nTip += ' | ★ base ajustada con volumen seco';
-        if (st === 'ruptura') nTip += ' | vol ' + (bvol != null ? bvol.toFixed(1) + 'x' : 's/d') + ' prom. 50d' + (bvolOk ? ' ★ ruptura con volumen' : ' ✗ ruptura SIN volumen (mín ' + K.nBreakoutVol + 'x)');
+        if (st === 'ruptura') nTip += ' | vol ' + (bvol != null ? bvol.toFixed(1) + 'x' : 's/d (rueda recién abierta)') + ' prom. 50d' + (d.breakoutVolProj ? ' (proyectado al cierre)' : '') + (bvol == null ? '' : (bvolOk ? ' ★ ruptura con volumen' : ' ✗ ruptura SIN volumen (mín ' + K.nBreakoutVol + 'x)'));
+        if (d.stopPrice != null && (st === 'zona de compra' || st === 'ruptura') && d.price) nTip += ' | Stop sugerido $' + d.stopPrice + ' (7,5% bajo el pivot): riesgo desde acá ' + ((d.price / d.stopPrice - 1) * 100).toFixed(1) + '%';
       }
       if (st === 'extendida') nTip += ' | ✗ extendida: más de 5% sobre el pivot, conviene esperar un retroceso o una base nueva';
       if (badBase) nTip += ' | ✗ base ' + pat + ' (>' + K.nBase + '%): las bases así suelen fallar';
       if (ext50) nTip += ' | ✗ ' + P(+d.distEma50.toFixed(1)) + ' sobre EMA50 (máx +' + K.nExt50 + '%)';
+      if (d.trendTpl != null) nTip += ' | Tendencia etapa 2 (Minervini): ' + d.trendTpl + '/7' + (d.trendTplOk ? ' ★' : '') + ' (informativo, no puntúa)';
       if (st === 'extendida' || ext50 || badBase || dist <= -(K.nFromHigh + 5)) nLv = 0;
       else if (validBase && dist > -K.nFromHigh && (st === 'zona de compra' || (st === 'ruptura' && bvolOk)) && priorOk) nLv = 1;
       else nLv = 0.5;
@@ -5986,19 +5990,20 @@ function canslimScore(d) {
   var num = 0, den = 0;
   hits.forEach(function(h) { if (!h.proxy) { num += K.W[h.l] * h.lv; den += K.W[h.l]; } });
   var score100 = den > 0 ? num / den * 100 : 0;
-  var coverage = den / 100;
+  var coverage = den / K.WSUM;
   var byL = {}; hits.forEach(function(h){ byL[h.l] = h; });
   var crit = byL.C.lv === 1 && byL.L.lv === 1 && byL.M.lv === 1 && !byL.C.proxy && !byL.L.proxy && !byL.M.proxy;   // C, L y M son excluyentes
   var strongOk = score100 >= 75 && crit && coverage >= 0.8;
   var rating2 = strongOk ? 'strong' : (score100 >= 45 ? 'moderate' : 'weak');
   var capped = score100 >= 75 && !strongOk, capWhy = '';
   if (capped) {
-    var miss = ['C', 'L', 'M'].filter(function(l){ return byL[l].lv < 1 || byL[l].proxy; });
-    capWhy = miss.length ? 'falta ' + miss.join(', ') + ' en verde' : 'faltan datos (cobertura ' + Math.round(coverage * 100) + '%)';
-    if (byL.M.lv === 0.5 && miss.length === 1 && miss[0] === 'M') capWhy = 'mercado bajo presión (M en amarillo)';
+    var miss = ['C', 'L'].filter(function(l){ return byL[l].lv < 1 || byL[l].proxy; });
+    var mBad = byL.M.proxy || byL.M.lv < 1;
+    capWhy = miss.length ? 'falta ' + miss.join(', ') + ' en verde' : (mBad ? '' : 'faltan datos (cobertura ' + Math.round(coverage * 100) + '%)');
+    if (mBad) capWhy += (capWhy ? ' · ' : '') + (byL.M.proxy ? 'sin dato del mercado' : (byL.M.lv === 0.5 ? 'mercado bajo presión (M en amarillo)' : 'mercado en corrección (M en rojo)'));
   }
   return {
-    score: Math.round(score100 * 0.7) / 10, score100: Math.round(score100), coverage: coverage, hits: hits, rating: rating2,
+    score: Math.round(score100 * 0.7) / 10, score100: Math.round(score100), coverage: coverage, hits: hits, rating: rating2, mLv: byL.M.proxy ? null : byL.M.lv,
     capped: capped, capWhy: capWhy, flags: flags, nProxy: hits.filter(function(h){ return h.proxy; }).length,
     nApprox: hits.filter(function(h){ return h.approx; }).length
   };
@@ -6013,7 +6018,7 @@ function canslimCell(d) {
   if (result.rating === 'strong')      badgeTxt = score + '/7' + q + ' ★';
   else if (result.rating === 'moderate') badgeTxt = score + '/7' + q + ' ~';
   else                                  badgeTxt = score + '/7' + q + ' ✗';
-  var badgeTip = ['Puntaje ponderado ' + result.score100 + '/100 (C y L pesan 20 c/u, M 20, N 15, A y S 10, I 5) · con datos de ' + Math.round(result.coverage * 100) + '% del peso'];
+  var badgeTip = ['Puntaje ponderado ' + result.score100 + '/100 (C y L pesan 20 c/u, N 15, A y S 10, I 5; la M no suma: es el filtro del mercado y para calificar "fuerte" tiene que estar en verde) · con datos de ' + Math.round(result.coverage * 100) + '% del peso'];
   if (result.capped) badgeTip.push('Puntaje alto pero no se califica como fuerte: ' + result.capWhy);
   if (result.nProxy) badgeTip.push(result.nProxy + ' letra(s) sin dato (punto gris): no suman ni restan');
   if (result.nApprox) badgeTip.push(result.nApprox + ' letra(s) con dato aproximado (borde punteado)');
@@ -6023,7 +6028,8 @@ function canslimCell(d) {
     var col = h.proxy ? 'var(--text-dim)' : (h.lv >= 1 ? 'var(--green)' : (h.lv >= 0.5 ? 'var(--yellow)' : 'rgba(255,61,90,0.45)'));
     var ex = h.proxy ? ';opacity:.35' : (h.approx ? ';box-shadow:0 0 0 1px var(--text-dim);opacity:.85' : '');
     var st = h.proxy ? ' (sin dato)' : (h.lv >= 1 ? ' ✓' : (h.lv >= 0.5 ? ' ½' : ' ✗'));
-    return '<div class="canslim-dot" title="' + h.l + st + (h.approx ? ' (aprox.)' : '') + ': ' + (h.tip || '').replace(/"/g, '&quot;') + '" style="background:' + col + ex + '"></div>';
+    var mSep = h.l === 'M' ? ';margin-left:5px;border-radius:2px' : '';
+    return '<div class="canslim-dot" title="' + h.l + (h.l === 'M' ? ' — filtro de mercado' : '') + st + (h.approx ? ' (aprox.)' : '') + ': ' + (h.tip || '').replace(/"/g, '&quot;') + '" style="background:' + col + ex + mSep + '"></div>';
   }).join('');
 
   return '<div class="canslim-cell">' +
@@ -6048,7 +6054,7 @@ async function canslimLogDaily(tries) {
     var rows = list.map(function(d) {
       var r = canslimScore(d), l = {};
       r.hits.forEach(function(h){ l[h.l] = h.proxy ? null : h.lv; });
-      return { s: d.symbol, p: d.price, sc: r.score100, r: r.rating, l: l };
+      return { s: d.symbol, p: d.price, sc: r.score100, r: r.rating, l: l, v: 2 };
     });
     var tok = await user.getIdToken();
     var resp = await fetch(API + '/canslim/log', { method: 'POST', headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok}, body: JSON.stringify({rows: rows}) });
