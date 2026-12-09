@@ -3138,6 +3138,7 @@ async function cargarCompleto() {
       scheduleApplyFilters(200);   // render progresivo, pero como máximo 1 repintado cada 200 ms
     }
   }
+  if (typeof ensureSqueezeH === 'function') ensureSqueezeH(tickers);   // Squeeze 1H arranca YA, en paralelo con los técnicos
   await Promise.all([techWorker(), techWorker(), techWorker()]);
   allData = [].concat.apply([], ordered);
   saveTickerCache(allData); // guardar en cache
@@ -3457,8 +3458,8 @@ function sqzHRepaint() {
   }, 300);
 }
 
-// Pool deslizante: siempre hay SQZH_WORKERS pedidos en vuelo, sin esperar a que termine una tanda entera
-var SQZH_WORKERS = 24;
+// Batch al server (/squeezeHbatch): 40 tickers por request, 2 requests en paralelo
+var SQZH_BATCH = 40, SQZH_WORKERS = 2;
 async function ensureSqueezeH(symList) {
   if (!symList || !symList.length || squeezeHInFlight) return;
   var now = Date.now();
@@ -3469,21 +3470,25 @@ async function ensureSqueezeH(symList) {
   });
   if (!pending.length) return;
   squeezeHInFlight = true;
-  var idx = 0;
+  var chunks = chunkArray(pending, SQZH_BATCH), ci = 0;
   async function worker() {
-    while (idx < pending.length) {
-      var sym = pending[idx++];
-      var r = null;
-      try { r = await fetchSqueezeH(sym); } catch(e) {}
-      if (r) squeezeHData[sym] = Object.assign({t: Date.now()}, r);
-      else if (!squeezeHData[sym]) squeezeHData[sym] = {fail: true, t: Date.now()};
-      else squeezeHData[sym].t = Date.now() - SQZH_TTL + SQZH_RETRY; // conserva el valor viejo y reintenta pronto
+    while (ci < chunks.length) {
+      var ch = chunks[ci++];
+      var ys = ch.map(resolveYahooSymbol);
+      var got = {};
+      try { got = (await postJSON('/squeezeHbatch', {symbols: ys}, 45000)).results || {}; } catch(e) {}
+      ch.forEach(function(sym, k){
+        var r = got[ys[k]];
+        if (r && !r.error && r.sqzMom != null) squeezeHData[sym] = Object.assign({t: Date.now()}, r);
+        else if (!squeezeHData[sym]) squeezeHData[sym] = {fail: true, t: Date.now()};
+        else squeezeHData[sym].t = Date.now() - SQZH_TTL + SQZH_RETRY; // conserva el valor viejo y reintenta pronto
+      });
       sqzHRepaint();
     }
   }
   try {
     var ws = [];
-    for (var w=0; w<Math.min(SQZH_WORKERS, pending.length); w++) ws.push(worker());
+    for (var w=0; w<Math.min(SQZH_WORKERS, chunks.length); w++) ws.push(worker());
     await Promise.all(ws);
   } finally {
     squeezeHInFlight = false;
@@ -5420,9 +5425,11 @@ async function aiSend(prefix) {
 
   try {
     var full = await aiBuildFullContext(pregunta, prefix);
+    var aiTok = '';
+    try { aiTok = await user.getIdToken(); } catch(e) {}
     var r = await fetch(API + '/ai/chat', {
       method: 'POST',
-      headers: {'Content-Type':'application/json'},
+      headers: aiTok ? {'Content-Type':'application/json', 'Authorization': 'Bearer ' + aiTok} : {'Content-Type':'application/json'},
       body: JSON.stringify({
         uid: user.uid,
         pregunta: pregunta,
