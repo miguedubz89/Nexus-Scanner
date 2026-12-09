@@ -6028,14 +6028,13 @@ function canslimCell(d) {
     var col = h.proxy ? 'var(--text-dim)' : (h.lv >= 1 ? 'var(--green)' : (h.lv >= 0.5 ? 'var(--yellow)' : 'rgba(255,61,90,0.45)'));
     var ex = h.proxy ? ';opacity:.35' : (h.approx ? ';box-shadow:0 0 0 1px var(--text-dim);opacity:.85' : '');
     var st = h.proxy ? ' (sin dato)' : (h.lv >= 1 ? ' ✓' : (h.lv >= 0.5 ? ' ½' : ' ✗'));
-    var mSep = h.l === 'M' ? ';margin-left:5px;border-radius:2px' : '';
-    return '<div class="canslim-dot" title="' + h.l + (h.l === 'M' ? ' — filtro de mercado' : '') + st + (h.approx ? ' (aprox.)' : '') + ': ' + (h.tip || '').replace(/"/g, '&quot;') + '" style="background:' + col + ex + mSep + '"></div>';
+    return '<div class="canslim-dot" title="' + h.l + (h.l === 'M' ? ' — filtro de mercado' : '') + st + (h.approx ? ' (aprox.)' : '') + ': ' + (h.tip || '').replace(/"/g, '&quot;') + '" style="background:' + col + ex + '"></div>';
   }).join('');
 
   return '<div class="canslim-cell">' +
     '<div class="canslim-score">' +
-      '<span class="canslim-badge ' + badgeCls + '" title="' + badgeTip.join(' · ').replace(/"/g, '&quot;') + '">' + badgeTxt + '</span>' +
       '<div class="canslim-dots">' + dots + '</div>' +
+      '<span class="canslim-badge ' + badgeCls + '" title="' + badgeTip.join(' · ').replace(/"/g, '&quot;') + '">' + badgeTxt + '</span>' +
     '</div>' +
   '</div>';
 }
