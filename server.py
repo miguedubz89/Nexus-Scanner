@@ -1517,6 +1517,43 @@ def _get_tech_batch_impl():
     return jsonify({'results': out})
 
 
+# ─── SQUEEZE 1H EN BATCH (server) ─────────────────────────────────────────────
+# Antes el navegador pedía las velas de 1 hora de a UN ticker por proxies CORS
+# públicos (lentos, con rate-limit y sin garantía). Ahora es UNA descarga a Yahoo
+# por tanda de hasta 80 tickers, calculada con la misma función que el squeeze
+# diario, y cacheada SQZH_TTL segundos (así 100 usuarios no multiplican el costo).
+SQZH_TTL = int(os.environ.get('SQZH_TTL', '600'))   # seg
+
+@app.route('/squeezeHbatch', methods=['POST'])
+def get_squeeze_h_batch():
+    data = request.get_json(silent=True) or {}
+    symbols = []
+    for s in (data.get('symbols') or []):
+        s = str(s or '').upper().strip()
+        if s and re.match(r'^[A-Z0-9.^=\-]{1,14}$', s) and s not in symbols:
+            symbols.append(s)
+    symbols = symbols[:80]
+    results, missing = {}, []
+    for s in symbols:
+        c = cache_get('sqzh:' + s, SQZH_TTL)
+        if c is not None:
+            results[s] = c
+        else:
+            missing.append(s)
+    if missing:
+        frames = _download_many(missing, period='1mo', interval='60m', auto_adjust=True)
+        for s, hist in frames.items():
+            try:
+                sqz = calc_squeeze_momentum(hist.dropna(subset=['Close', 'High', 'Low']))
+                if sqz:
+                    cache_set('sqzh:' + s, sqz)
+                    results[s] = sqz
+            except Exception:
+                traceback.print_exc()
+    out = {s: (results.get(s) or {'error': 'No data'}) for s in symbols}
+    return jsonify({'results': out})
+
+
 # ─── FUNDAMENTALS (CANSLIM: C, A, I, S) — cacheados horas ─────────────────────
 
 def _row_series(df, names):
