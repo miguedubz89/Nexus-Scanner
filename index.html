@@ -926,10 +926,10 @@ table.dt th.sort-asc .sort-icon,table.dt th.sort-desc .sort-icon{opacity:1;color
 .canslim-col.hidden{display:none!important}
 .canslim-cell{
   display:flex;flex-direction:column;align-items:flex-start;gap:3px;
-  min-width:150px;
+  min-width:0;
 }
 .canslim-score{
-  display:flex;align-items:center;gap:14px;
+  display:flex;align-items:center;gap:12px;
 }
 .canslim-badge{
   font-family:var(--mono);font-size:12px;font-weight:700;
@@ -1653,7 +1653,7 @@ a.dz-news:hover{background:var(--bg3)}
           <div class="mkt-stats" id="mervalStats"></div>
         </div>
         <div class="tbl-wrap">
-          <table class="dt">
+          <table class="dt" style="width:874px;max-width:none">
             <thead><tr>
               <th style="width:100px" onclick="tsMkt('ar','symbol',this)">Ticker<span class="sort-icon">⇅</span></th>
               <th style="width:90px" onclick="tsMkt('ar','price',this)">Precio (ARS)<span class="sort-icon">⇅</span></th>
@@ -1664,7 +1664,7 @@ a.dz-news:hover{background:var(--bg3)}
               <th style="width:70px" onclick="tsMkt('ar','yearLow',this)">Mín 52s<span class="sort-icon">⇅</span></th>
               <th style="width:68px" onclick="tsMkt('ar','marketCap',this)">Cap<span class="sort-icon">⇅</span></th>
               <th style="width:62px" onclick="tsMkt('ar','mom12m',this)">Mom12M<span class="sort-icon">⇅</span></th>
-              <th style="width:150px;text-align:left" ondblclick="window.canslimStats&&window.canslimStats()" title="CANSLIM ponderado (verde / amarillo / rojo). Doble clic: resultados históricos (admin)">&#9670; CANSLIM</th>
+              <th style="width:172px;text-align:left" ondblclick="window.canslimStats&&window.canslimStats()" title="CANSLIM ponderado (verde / amarillo / rojo). Doble clic: resultados históricos (admin)">&#9670; CANSLIM</th>
               <th style="width:44px;text-align:center">Chart</th>
             </tr></thead>
             <tbody id="mervalBody"></tbody>
@@ -4259,7 +4259,7 @@ function renderAllTab() {
         '<span style="font-family:var(--mono);font-size:11px;color:var(--red)">▼'+dnC+'</span>' +
       '</div>' +
       '<div class="tbl-wrap" style="border-radius:0 0 2px 2px">' +
-        '<table class="dt">' +
+        '<table class="dt" style="width:805px;max-width:none">' +
           '<thead><tr>' +
             '<th style="width:75px" onclick="tsMkt(\'gl\',\'symbol\',this)">Ticker<span class="sort-icon">⇅</span></th>' +
             '<th style="width:68px" onclick="tsMkt(\'gl\',\'price\',this)">Precio<span class="sort-icon">⇅</span></th>' +
@@ -4270,7 +4270,7 @@ function renderAllTab() {
             '<th style="width:66px" onclick="tsMkt(\'gl\',\'yearLow\',this)">Mín 52s<span class="sort-icon">⇅</span></th>' +
             '<th style="width:62px" onclick="tsMkt(\'gl\',\'marketCap\',this)">Cap<span class="sort-icon">⇅</span></th>' +
             '<th style="width:60px" onclick="tsMkt(\'gl\',\'mom12m\',this)">Mom12M<span class="sort-icon">⇅</span></th>' +
-            '<th style="width:150px;text-align:left" ondblclick="window.canslimStats&&window.canslimStats()" title="CANSLIM ponderado (verde / amarillo / rojo). Doble clic: resultados históricos (admin)">&#9670; CANSLIM</th>' +
+            '<th style="width:172px;text-align:left" ondblclick="window.canslimStats&&window.canslimStats()" title="CANSLIM ponderado (verde / amarillo / rojo). Doble clic: resultados históricos (admin)">&#9670; CANSLIM</th>' +
             '<th style="width:44px;text-align:center">Chart</th>' +
           '</tr></thead>' +
           '<tbody>'+rows+'</tbody>' +
