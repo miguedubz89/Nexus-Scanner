@@ -1272,6 +1272,19 @@ table.ds-tbl thead th{position:sticky;top:0;z-index:2}
 @media(max-width:900px){.dz-two{grid-template-columns:1fr}}
 .dz-sub{font-family:var(--mono);font-size:10px;letter-spacing:1px;color:var(--text-dim);text-transform:uppercase;margin-bottom:4px}
 .dz-dim{font-family:var(--mono);font-size:11px;color:var(--text-dim)}
+.pf-lot-toggle{background:rgba(0,212,255,.08);border:1px solid var(--accent2);color:var(--accent);font-family:var(--mono);font-size:10px;padding:1px 6px;border-radius:2px;cursor:pointer;margin-left:6px}
+.pf-lot-toggle:hover{background:rgba(0,212,255,.18)}
+tr.pf-lot-row td{background:rgba(255,255,255,.02);font-size:12px;border-top:1px dashed #1c2530}
+.pf-lot-tag{font-family:var(--mono);font-size:11px;color:var(--text-dim);padding-left:10px}
+.dz-recon{margin:0 0 14px;border:1px solid var(--border);border-radius:3px;background:var(--bg3);padding:10px 12px;font-family:var(--mono);font-size:12px}
+.dz-recon h4{margin:0 0 6px;font-size:10px;letter-spacing:1px;color:var(--text-dim);font-weight:400;text-transform:uppercase}
+.dz-recon .rw{display:flex;justify-content:space-between;gap:12px;padding:3px 0}
+.dz-recon .rw.tot{border-top:1px solid var(--border);margin-top:4px;padding-top:6px;font-weight:700;font-size:13px}
+.dz-recon .hint{color:var(--text-dim);font-size:10.5px;line-height:1.5;margin-top:6px}
+.dz-mtable{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12.5px}
+.dz-mtable th{font-size:10px;letter-spacing:.8px;color:var(--text-dim);font-weight:400;text-align:right;padding:6px 8px;border-bottom:1px solid var(--border);text-transform:uppercase}
+.dz-mtable td{text-align:right;padding:6px 8px;border-bottom:1px solid #1a222d;white-space:nowrap}
+.dz-mtable th:first-child,.dz-mtable td:first-child{text-align:left;color:var(--text-bright)}
 .dz-note{font-family:var(--mono);font-size:10.5px;color:var(--text-dim);line-height:1.6;padding:8px 14px 12px}
 .dz-svg{width:100%;height:auto;display:block}
 .dz-spark{width:100%;height:22px;display:block;margin-top:2px}
@@ -1770,6 +1783,7 @@ a.dz-news:hover{background:var(--bg3)}
         </div>
         <div class="pf-toolbar-right">
           <input class="pf-search-input" id="pfSearch" placeholder="Buscar ticker..." oninput="pfApplyFilters()">
+          <button class="pf-lot-toggle" style="padding:5px 9px;font-size:11px" onclick="pfExpandAll()" title="Mostrar u ocultar cada compra individual">▸ Ver cada compra</button>
           <div class="pf-currency-toggle">
             <span class="pf-cur-label">MEP</span>
             <input class="pf-mep-input" id="pfMepRate" type="number" step="0.01" onchange="dzMepManual(this)">
@@ -1884,11 +1898,13 @@ a.dz-news:hover{background:var(--bg3)}
           </div>
           <div class="dz-body">
             <div class="dz-kpis" id="dzEvKpis" style="margin-bottom:14px"></div>
+            <div class="dz-recon" id="dzEvRecon"></div>
             <div class="dz-two">
               <div><div class="dz-sub" id="dzSubPct">Rendimiento de cada mes</div><div id="dzChartPct"><div class="mk-empty">Abrí la pestaña para calcular…</div></div></div>
               <div><div class="dz-sub" id="dzSubNom">Ganancia o pérdida de cada mes</div><div id="dzChartNom"></div></div>
             </div>
             <div style="margin-top:14px"><div class="dz-sub" id="dzSubVal">Valor de la cartera</div><div id="dzChartVal"></div></div>
+            <div style="margin-top:14px;overflow-x:auto"><div class="dz-sub">Detalle de cada período</div><div id="dzEvTable"></div></div>
           </div>
           <div class="dz-note" id="dzEvNote"></div>
         </div>
@@ -6878,6 +6894,57 @@ function pfGetCurrentPriceNative(pos) {
   return parseFloat(pos.precioCompra) || 0;
 }
 
+// ── COMPRAS INDIVIDUALES (lotes) ─────────────────────────────
+// Cada posición puede tener pos.lotes = [{id, qty, precio, fecha}] (una por compra).
+// cantidad / precioCompra / fecha de la posición son el resumen (promedio ponderado).
+var pfExpanded = {};
+function pfLotesOf(pos) {
+  if (pos && Array.isArray(pos.lotes) && pos.lotes.length) {
+    return pos.lotes.map(function(l, i){ return {id: l.id || (pos.id + '_' + i), qty: parseFloat(l.qty) || 0, precio: parseFloat(l.precio) || 0, fecha: l.fecha || ''}; });
+  }
+  return [{id: pos.id + '_0', qty: parseFloat(pos.cantidad) || 0, precio: parseFloat(pos.precioCompra) || 0, fecha: pos.fecha || ''}];
+}
+function pfRecalcFromLotes(pos) {
+  var q = 0, c = 0, f = null;
+  (pos.lotes || []).forEach(function(l){
+    q += l.qty; c += l.qty * l.precio;
+    if (l.fecha && (!f || l.fecha < f)) f = l.fecha;
+  });
+  pos.cantidad = q;
+  pos.precioCompra = q > 0 ? parseFloat((c / q).toFixed(6)) : 0;
+  if (f) pos.fecha = f;
+}
+function pfToggleLotes(id) { pfExpanded[id] = !pfExpanded[id]; pfRenderTable(); }
+function pfExpandAll() {
+  var multi = pfPositions.filter(function(p){ return pfLotesOf(p).length > 1; });
+  var anyClosed = multi.some(function(p){ return !pfExpanded[p.id]; });
+  multi.forEach(function(p){ pfExpanded[p.id] = anyClosed; });
+  pfRenderTable();
+}
+function pfLotRowsHtml(pos, c) {
+  var lots = pfLotesOf(pos).slice().sort(function(a, b){ return (a.fecha || '').localeCompare(b.fecha || ''); });
+  var pa = c.pa, mon = pos.moneda || 'USD', html = '';
+  lots.forEach(function(l, i) {
+    var cost = l.qty * l.precio, val = l.qty * pa, pnl = val - cost, pct = cost > 0 ? pnl / cost * 100 : 0;
+    var col = pnl >= 0 ? 'var(--green)' : 'var(--red)', sg = pnl >= 0 ? '+' : '';
+    var f = '—'; if (l.fecha) { try { f = new Date(l.fecha + 'T12:00:00').toLocaleDateString('es-AR', {day:'2-digit', month:'2-digit', year:'2-digit'}); } catch(e){} }
+    var ind = pct >= 10 ? '<span class="pf-indicator winner">🏆 GANADORA</span>' : pct <= -10 ? '<span class="pf-indicator loser">⚠ PERDEDORA</span>' : '<span class="pf-indicator neutral">— NEUTRAL</span>';
+    html += '<tr class="pf-lot-row"><td></td>' +
+      '<td><span class="pf-lot-tag">└ Compra ' + (i + 1) + ' de ' + lots.length + '</span></td>' +
+      '<td>' + pfFmt(l.qty, 2) + '</td>' +
+      '<td>' + pfFmtDisplay(pfToView(l.precio, mon)) + '</td>' +
+      '<td>' + pfFmtDisplay(pfToView(pa, mon)) + '</td>' +
+      '<td>' + pfFmtDisplay(pfToView(cost, mon)) + '</td>' +
+      '<td style="color:var(--text-bright)">' + pfFmtDisplay(pfToView(val, mon)) + '</td>' +
+      '<td style="color:' + col + '">' + sg + pfFmtDisplay(pfToView(pnl, mon)) + '</td>' +
+      '<td style="color:' + col + ';font-weight:700">' + sg + pfFmt(pct, 2) + '%</td>' +
+      '<td style="font-size:12px">' + f + '</td>' +
+      '<td>' + ind + '</td>' +
+      '<td style="text-align:center"><button class="pf-action-btn sell" data-pid="' + pos.id + '" data-lid="' + l.id + '" onclick="pfOpenSellModal(this.dataset.pid,this.dataset.lid)" title="Vender solo esta compra">💰</button></td></tr>';
+  });
+  return html;
+}
+
 // ── CÁLCULO de una posición — devuelve todo en moneda NATIVA ─
 function pfCalc(pos) {
   var pc  = parseFloat(pos.precioCompra) || 0;
@@ -7195,13 +7262,17 @@ function pfRenderTable() {
     var nombre = pos.nombre ? '<br><span style="font-size:10px;color:var(--text-dim)">'+pos.nombre+'</span>' : '';
 
     var pid = pos.id;
+    var nLots = pfLotesOf(pos).length;
+    var lotBtn = nLots > 1
+      ? '<button class="pf-lot-toggle" data-pid="'+pid+'" onclick="pfToggleLotes(this.dataset.pid)" title="Ver cada compra por separado">'+(pfExpanded[pid]?'▾':'▸')+' '+nLots+' compras</button>'
+      : '';
     var tr  = document.createElement('tr');
     tr.innerHTML =
       '<td style="text-align:center">'+
         '<button class="pf-fav-btn'+(isFav?' active':'')+'" data-pid="'+pid+'" onclick="pfToggleFav(this.dataset.pid)">'+(isFav?'⭐':'☆')+'</button>'+
       '</td>'+
       '<td><div class="tk-cell">'+
-        '<div><span class="tk-sym">'+(pos.ticker||'?')+'</span>'+monBadge+nombre+'</div>'+
+        '<div><span class="tk-sym">'+(pos.ticker||'?')+'</span>'+monBadge+lotBtn+nombre+'</div>'+
         '<div style="margin-left:4px">'+liveBadge+'</div>'+
       '</div></td>'+
       '<td>'+pfFmt(parseFloat(pos.cantidad)||0, 2)+'</td>'+
@@ -7224,6 +7295,7 @@ function pfRenderTable() {
     if (c.rendPct >= 10)       tr.style.background = 'rgba(0,230,118,0.03)';
     else if (c.rendPct <= -10) tr.style.background = 'rgba(255,61,90,0.03)';
     tbody.appendChild(tr);
+    if (nLots > 1 && pfExpanded[pid]) tbody.insertAdjacentHTML('beforeend', pfLotRowsHtml(pos, c));
   });
 }
 
@@ -7339,7 +7411,12 @@ function pfSavePosition() {
   var newPos = {id:editId||'pf_'+Date.now(), ticker:ticker, nombre:nombre, cantidad:cantidad, precioCompra:precioCompra, precioActual:precioActual, fecha:fecha, moneda:moneda};
 
   if (editId) {
-    for(var i=0;i<pfPositions.length;i++){if(pfPositions[i].id===editId){pfPositions[i]=newPos;break;}}
+    for(var i=0;i<pfPositions.length;i++){if(pfPositions[i].id===editId){
+      var oldP = pfPositions[i];
+      if (Array.isArray(oldP.lotes) && oldP.lotes.length && Math.abs((parseFloat(oldP.cantidad)||0) - cantidad) < 1e-6 && Math.abs((parseFloat(oldP.precioCompra)||0) - precioCompra) < 1e-6) {
+        newPos.lotes = oldP.lotes; newPos.fecha = oldP.fecha || newPos.fecha;
+      }
+      pfPositions[i]=newPos;break;}}
   } else {
     // ── MERGE: si ya existe el mismo ticker+moneda, combinar en lugar de duplicar
     var existing = null;
@@ -7351,17 +7428,13 @@ function pfSavePosition() {
     }
     if (existing) {
       // Precio promedio ponderado: (qty_vieja*pc_vieja + qty_nueva*pc_nueva) / (qty_vieja+qty_nueva)
-      var qVieja  = parseFloat(existing.cantidad)     || 0;
-      var pcVieja = parseFloat(existing.precioCompra) || 0;
-      var qNueva  = cantidad;
-      var pcNueva = precioCompra;
-      var qTotal  = qVieja + qNueva;
-      var pcProm  = qTotal > 0 ? ((qVieja * pcVieja) + (qNueva * pcNueva)) / qTotal : pcNueva;
-      existing.cantidad     = qTotal;
-      existing.precioCompra = parseFloat(pcProm.toFixed(6));
-      // Actualizar fecha a la más reciente y nombre si vino vacío
-      if (fecha && fecha > (existing.fecha || '')) existing.fecha = fecha;
+      // Cada compra queda guardada como lote propio; cantidad/precio de la posición = resumen ponderado
+      var lotsE = pfLotesOf(existing);
+      lotsE.push({id: 'lot_' + Date.now(), qty: cantidad, precio: precioCompra, fecha: fecha || new Date().toISOString().slice(0,10)});
+      existing.lotes = lotsE;
+      pfRecalcFromLotes(existing);
       if (nombre && !existing.nombre) existing.nombre = nombre;
+      pfExpanded[existing.id] = true;
     } else {
       pfPositions.push(newPos);
     }
@@ -7403,15 +7476,20 @@ function pfSaveClosedTrades() {
 }
 
 // ── ABRIR MODAL VENTA ─────────────────────────────────────────
-function pfOpenSellModal(id) {
+function pfOpenSellModal(id, lotId) {
   var pos = null;
   for (var i = 0; i < pfPositions.length; i++) { if (pfPositions[i].id === id) { pos = pfPositions[i]; break; } }
   if (!pos) return;
+  window.pfSellLotSel = null;
+  var selL = null;
+  if (lotId) { selL = pfLotesOf(pos).filter(function(l){ return l.id === lotId; })[0] || null; if (selL) window.pfSellLotSel = lotId; }
+  var holdQ = selL ? selL.qty : (parseFloat(pos.cantidad) || 0);
+  var holdP = selL ? selL.precio : (parseFloat(pos.precioCompra) || 0);
 
   document.getElementById('pfSellPosId').value = id;
-  document.getElementById('pfSellTicker').textContent = pos.ticker || '?';
-  document.getElementById('pfSellTenencia').textContent = pfFmt(parseFloat(pos.cantidad)||0, 2) + ' acc.';
-  document.getElementById('pfSellPCompra').textContent = pfFmtDisplay(pfToView(parseFloat(pos.precioCompra)||0, pos.moneda||'USD'));
+  document.getElementById('pfSellTicker').textContent = (pos.ticker || '?') + (selL ? ' · compra ' + (selL.fecha || '') : '');
+  document.getElementById('pfSellTenencia').textContent = pfFmt(holdQ, 2) + ' acc.';
+  document.getElementById('pfSellPCompra').textContent = pfFmtDisplay(pfToView(holdP, pos.moneda||'USD'));
   var monLbl = pos.moneda === 'ARS' ? '(ARS)' : '(USD)';
   document.getElementById('pfSellMonedaLabel').textContent = monLbl;
   document.getElementById('pfSellMonedaLabel').style.color = pos.moneda === 'ARS' ? 'var(--yellow)' : 'var(--accent)';
@@ -7422,7 +7500,7 @@ function pfOpenSellModal(id) {
   if (cached) {
     livePrice = pos.moneda === 'ARS' ? cached.priceARS : cached.priceUSD;
   }
-  document.getElementById('pfSellCantidad').value = pos.cantidad || '';
+  document.getElementById('pfSellCantidad').value = holdQ || '';
   document.getElementById('pfSellPrecioVenta').value = livePrice ? livePrice.toFixed(4) : '';
   document.getElementById('pfSellFecha').value = new Date().toISOString().slice(0,10);
   document.getElementById('pfSellNota').value = '';
@@ -7453,11 +7531,19 @@ function pfSellCalcPreview() {
   var pCompra  = parseFloat(pos.precioCompra) || 0;
   var qTotal   = parseFloat(pos.cantidad) || 0;
   var moneda   = pos.moneda || 'USD';
+  // costo real según las compras que se van a vender (FIFO, o solo la compra elegida)
+  var lotsP = pfLotesOf(pos).map(function(l){ return {id:l.id, qty:l.qty, precio:l.precio, fecha:l.fecha}; });
+  var selP  = window.pfSellLotSel ? lotsP.filter(function(l){ return l.id === window.pfSellLotSel; })[0] : null;
+  if (selP) qTotal = selP.qty;
+  var ordP  = selP ? [selP] : lotsP.sort(function(x,y){ return (x.fecha||'').localeCompare(y.fecha||''); });
+  var remP = qty, costP = 0;
+  ordP.forEach(function(l){ if (remP <= 0) return; var u = Math.min(l.qty, remP); costP += u * l.precio; remP -= u; });
+  var costoLotes = (qty > 0 && qty <= qTotal + 0.0001) ? costP : pCompra * qty;
 
   var previewEl = document.getElementById('pfSellPreview');
   if (!qty || !pVenta) { previewEl.style.display = 'none'; return; }
 
-  var costoNat   = pCompra * qty;
+  var costoNat   = costoLotes;
   var ingresoNat = pVenta  * qty;
   var pnlNat     = ingresoNat - costoNat;
   var pnlPct     = costoNat > 0 ? (pnlNat / costoNat * 100) : 0;
@@ -7515,7 +7601,10 @@ function pfConfirmSell() {
   var pVenta   = parseFloat(document.getElementById('pfSellPrecioVenta').value);
   var fecha    = document.getElementById('pfSellFecha').value;
   var nota     = (document.getElementById('pfSellNota').value || '').trim();
-  var qTotal   = parseFloat(pos.cantidad) || 0;
+  var lotSel   = window.pfSellLotSel || null;
+  var lotsArr  = pfLotesOf(pos).map(function(l){ return {id: l.id, qty: l.qty, precio: l.precio, fecha: l.fecha}; });
+  var selLot   = lotSel ? (lotsArr.filter(function(l){ return l.id === lotSel; })[0] || null) : null;
+  var qTotal   = selLot ? selLot.qty : (parseFloat(pos.cantidad) || 0);
   var errEl    = document.getElementById('pfSellError');
 
   errEl.style.display = 'none';
@@ -7523,42 +7612,45 @@ function pfConfirmSell() {
   if (qty > qTotal + 0.0001)       { errEl.textContent = 'No podés vender más de lo que tenés (' + pfFmt(qTotal,2) + ' acc.).'; errEl.style.display = 'block'; return; }
   if (!pVenta || pVenta <= 0)      { errEl.textContent = 'El precio de venta debe ser mayor a 0.'; errEl.style.display = 'block'; return; }
 
-  var pCompra = parseFloat(pos.precioCompra) || 0;
   var moneda  = pos.moneda || 'USD';
-  var costoNat   = pCompra * qty;
-  var ingresoNat = pVenta  * qty;
-  var pnlNat     = ingresoNat - costoNat;
-  var pnlPct     = costoNat > 0 ? (pnlNat / costoNat * 100) : 0;
-
-  // Crear registro de trade cerrado
-  var trade = {
-    id:           'trade_' + Date.now(),
-    ticker:       pos.ticker,
-    nombre:       pos.nombre || '',
-    cantidad:     qty,
-    precioCompra: pCompra,
-    precioVenta:  pVenta,
-    moneda:       moneda,
-    fechaCompra:  pos.fecha || '',
-    fechaVenta:   fecha || new Date().toISOString().slice(0,10),
-    nota:         nota,
-    pnlNat:       pnlNat,
-    pnlPct:       pnlPct
+  var hasLotes = Array.isArray(pos.lotes) && pos.lotes.length > 0;
+  var mkTrade = function(q, pc, fc, k) {
+    var costo = pc * q, ingreso = pVenta * q, pn = ingreso - costo;
+    return {
+      id: 'trade_' + Date.now() + '_' + k, ticker: pos.ticker, nombre: pos.nombre || '',
+      cantidad: q, precioCompra: pc, precioVenta: pVenta, moneda: moneda,
+      fechaCompra: fc || '', fechaVenta: fecha || new Date().toISOString().slice(0,10),
+      nota: nota, pnlNat: pn, pnlPct: costo > 0 ? (pn / costo * 100) : 0
+    };
   };
-
-  // Cargar trades del array de cuenta
-  pfClosedTrades = pfGetClosedTrades();
-  pfClosedTrades.unshift(trade); // más reciente primero
-
-  // Actualizar la posición abierta (venta total o parcial)
-  var qRestante = qTotal - qty;
-  if (qRestante < 0.0001) {
-    // Venta total: eliminar la posición
-    pfPositions.splice(posIdx, 1);
+  var trades = [], newLots = null;
+  if (hasLotes) {
+    // se vende contra las compras más viejas primero (FIFO), o solo contra la compra elegida
+    var order = selLot ? [selLot] : lotsArr.slice().sort(function(x, y){ return (x.fecha || '').localeCompare(y.fecha || ''); });
+    var rem = qty;
+    order.forEach(function(l) {
+      if (rem <= 0.0001) return;
+      var u = Math.min(l.qty, rem);
+      trades.push(mkTrade(u, l.precio, l.fecha, trades.length));
+      l.qty -= u; rem -= u;
+    });
+    newLots = lotsArr.filter(function(l){ return l.qty > 0.0001; });
   } else {
-    // Venta parcial: actualizar cantidad
-    pfPositions[posIdx] = Object.assign({}, pos, { cantidad: qRestante });
+    trades.push(mkTrade(qty, parseFloat(pos.precioCompra) || 0, pos.fecha || '', 0));
   }
+
+  pfClosedTrades = pfGetClosedTrades();
+  trades.slice().reverse().forEach(function(t){ pfClosedTrades.unshift(t); });
+
+  if (hasLotes) {
+    if (!newLots.length) { pfPositions.splice(posIdx, 1); }
+    else { var np = Object.assign({}, pos, { lotes: newLots }); pfRecalcFromLotes(np); pfPositions[posIdx] = np; }
+  } else {
+    var qRestante = qTotal - qty;
+    if (qRestante < 0.0001) pfPositions.splice(posIdx, 1);
+    else pfPositions[posIdx] = Object.assign({}, pos, { cantidad: qRestante });
+  }
+  window.pfSellLotSel = null;
 
   var a = pfActiveAcct();
   if (a) { a.positions = pfPositions; a.closedTrades = pfClosedTrades; }
@@ -8354,8 +8446,18 @@ function pfFinishImport(imported, closedImported, brokerKey, extraNote, cauData)
 
   var added=0, skipped=0;
   var merge=document.getElementById('pfImportMerge')&&document.getElementById('pfImportMerge').checked;
+  var updatedPos = 0;
   imported.forEach(function(pos){
     if(!merge){
+      // Libro del broker (trae cada compra): se actualiza la posición existente del mismo ticker en vez de duplicarla
+      if (pos.lotes && pos.lotes.length) {
+        var same = null;
+        for (var q=0;q<pfPositions.length;q++){ if (pfPositions[q].ticker===pos.ticker && (pfPositions[q].moneda||'ARS')===(pos.moneda||'ARS')) { same = pfPositions[q]; break; } }
+        if (same) {
+          same.lotes = pos.lotes; same.cantidad = pos.cantidad; same.precioCompra = pos.precioCompra; same.fecha = pos.fecha;
+          updatedPos++; return;
+        }
+      }
       var dup=pfPositions.some(function(p){return p.ticker===pos.ticker&&p.fecha===pos.fecha&&Math.abs(parseFloat(p.precioCompra)-parseFloat(pos.precioCompra))<0.01;});
       if(dup){skipped++;return;}
     }
@@ -8375,7 +8477,7 @@ function pfFinishImport(imported, closedImported, brokerKey, extraNote, cauData)
   }
 
   pfSave();
-  var msg='✓ '+added+' posiciones importadas.';
+  var msg='✓ '+added+' posiciones importadas.'; if (updatedPos) msg += ' ' + updatedPos + ' actualizadas con cada compra por separado.';
   if (addedClosed) msg += ' ' + addedClosed + ' operaciones cerradas reconstruidas.';
   if (skipped>0) msg += ' ' + skipped + ' duplicadas omitidas.';
   if (skippedClosed>0) msg += ' ' + skippedClosed + ' operaciones cerradas ya existían.';
@@ -8522,8 +8624,10 @@ function pfParseBullMarketLedger(rows, defaultMoneda) {
       qtyTotal += l.qty; costoTotal += l.qty * l.precio;
       if (!fechaMin || l.fecha < fechaMin) fechaMin = l.fecha;
     });
+    var lotesTk = queue.map(function(l, ix){ return { id: 'lot_' + tk + '_' + (l.fecha || '') + '_' + ix, qty: l.qty, precio: l.precio, fecha: l.fecha }; });
     positions.push({
       id: 'pf_bm_' + Date.now() + '_' + tk,
+      lotes: lotesTk,
       ticker: tk, nombre: '', cantidad: qtyTotal,
       precioCompra: qtyTotal > 0 ? costoTotal / qtyTotal : 0,
       precioActual: null, fecha: fechaMin || new Date().toISOString().slice(0,10),
@@ -8571,7 +8675,7 @@ function pfBuildCaucionSummary(rows, header, moneda, toNum, toDateStr) {
   var dDiff = function(a,b){ return Math.round((new Date(b+'T00:00:00Z') - new Date(a+'T00:00:00Z')) / dayMs); };
 
   var interesTotal = 0, wTna = 0, wDen = 0, maxC = 0, sumMonto = 0, nPares = 0;
-  var interesMes = 0, nMes = 0, nTomasMonto = 0;
+  var interesMes = 0, nMes = 0, nTomasMonto = 0, porMes = {};
   var corte = fechaFin ? new Date(new Date(fechaFin+'T00:00:00Z').getTime() - 30*dayMs).toISOString().slice(0,10) : null;
   var n = Math.min(tomas.length, devs.length);
   for (var k=0;k<n;k++){
@@ -8580,6 +8684,7 @@ function pfBuildCaucionSummary(rows, header, moneda, toNum, toDateStr) {
     if (!(t.monto > 0) || days <= 0) continue;
     var interes = d.monto - t.monto;
     interesTotal += interes; nPares++;
+    var ymD = String(d.fecha || '').slice(0, 7); if (ymD) porMes[ymD] = (porMes[ymD] || 0) + interes;
     wTna += (interes / t.monto / days * 365 * 100) * t.monto * days; wDen += t.monto * days;
     if (t.monto > maxC) maxC = t.monto;
     sumMonto += t.monto;
@@ -8592,7 +8697,7 @@ function pfBuildCaucionSummary(rows, header, moneda, toNum, toDateStr) {
     moneda: moneda,
     nTomas: tomas.length, nAbiertas: abiertas.length, abiertaMonto: abiertaMonto,
     saldo: saldo == null ? 0 : saldo,
-    interesTotal: interesTotal,
+    interesTotal: interesTotal, porMes: porMes,
     tna: wDen > 0 ? wTna / wDen : null,
     interesUltMes: interesMes, nUltMes: nMes,
     maxCaucion: maxC, promedio: nPares ? sumMonto / nPares : 0,
@@ -8909,10 +9014,12 @@ function curYM() { var n = new Date(); return n.getFullYear() + '-' + pad2(n.get
 function collectLots() {
   var lots = [], skipped = 0, re = /^\d{4}-\d{2}-\d{2}/;
   (window.pfPositions || []).forEach(function (p) {
-    var q = parseFloat(p.cantidad) || 0, pc = parseFloat(p.precioCompra) || 0, f = String(p.fecha || '');
-    if (!q) return;
-    if (!pc || !re.test(f)) { skipped++; return; }
-    lots.push({sym: histSym(p.ticker, p.moneda), mon: p.moneda || 'USD', qty: q, buyP: pc, buyD: f.slice(0, 10), sellD: null, sellP: null, pos: p});
+    pfLotesOf(p).forEach(function (l) {          // cada compra con su propio precio y fecha
+      var q = l.qty, pc = l.precio, f = String(l.fecha || '');
+      if (!q) return;
+      if (!pc || !re.test(f)) { skipped++; return; }
+      lots.push({sym: histSym(p.ticker, p.moneda), mon: p.moneda || 'USD', qty: q, buyP: pc, buyD: f.slice(0, 10), sellD: null, sellP: null, pos: p});
+    });
   });
   (pfGetClosedTrades() || []).forEach(function (t) {
     var q = +t.cantidad, bp = +t.precioCompra, sp = +t.precioVenta;
@@ -8946,6 +9053,7 @@ function buildMonthly(lots, series, mepM) {
   if (!lots.length) return [];
   var start = lots.reduce(function (a, l) { return l.buyD < a ? l.buyD : a; }, lots[0].buyD).slice(0, 7);
   var cur = curYM(), out = [], prevV = 0, ym = start, guard = 0;
+  var _ac = (typeof pfActiveAcct === 'function') ? pfActiveAcct() : null, cauC = (_ac && _ac.cauciones && _ac.cauciones.porMes) ? _ac.cauciones : null;
   while (ym <= cur && guard++ < 480) {
     var isCur = (ym === cur), fx = fxFor(ym, mepM, isCur), n = dim(ym), vEnd = 0, cf = 0, cfw = 0;
     lots.forEach(function (l) {
@@ -8956,7 +9064,8 @@ function buildMonthly(lots, series, mepM) {
     });
     var denom = prevV + cfw, pnl = vEnd - prevV - cf;
     var ret = (denom > 0 && denom >= 0.05 * Math.max(prevV, Math.abs(cf))) ? pnl / denom : null;
-    out.push({ym: ym, ret: ret, pnl: pnl, vEnd: vEnd, cf: cf});
+    var cauM = (cauC && cauC.porMes[ym]) ? toView(cauC.porMes[ym], cauC.moneda === 'USD' ? 'USD' : 'ARS', fx) : 0;
+    out.push({ym: ym, ret: ret, pnl: pnl, vEnd: vEnd, cf: cf, cau: cauM, hasCau: !!cauC});
     prevV = vEnd; ym = nextYM(ym);
   }
   return out;
@@ -8965,11 +9074,11 @@ function aggAnnual(m) {
   var by = {}, order = [];
   m.forEach(function (x) {
     var y = x.ym.slice(0, 4);
-    if (!by[y]) { by[y] = {y: y, f: 1, any: false, pnl: 0, vEnd: 0}; order.push(y); }
+    if (!by[y]) { by[y] = {y: y, f: 1, any: false, pnl: 0, vEnd: 0, cf: 0, cau: 0, hasCau: false}; order.push(y); }
     var a = by[y]; if (x.ret != null) { a.f *= (1 + x.ret); a.any = true; }
-    a.pnl += x.pnl; a.vEnd = x.vEnd;
+    a.pnl += x.pnl; a.vEnd = x.vEnd; a.cf += x.cf || 0; a.cau += x.cau || 0; a.hasCau = a.hasCau || !!x.hasCau;
   });
-  return order.map(function (y) { var a = by[y]; return {ym: y, ret: a.any ? a.f - 1 : null, pnl: a.pnl, vEnd: a.vEnd}; });
+  return order.map(function (y) { var a = by[y]; return {ym: y, ret: a.any ? a.f - 1 : null, pnl: a.pnl, vEnd: a.vEnd, cf: a.cf, cau: a.cau, hasCau: a.hasCau}; });
 }
 function kfmt(v) {
   var a = Math.abs(v), s = v < 0 ? '-' : '';
@@ -9057,7 +9166,7 @@ function evK(v) { return (v > 0 ? '+' : '') + kfmt(v); }
 
 // Barras con etiqueta de valor, mejor/peor período resaltados y un solo eje (fácil de leer)
 function evBars(items, o) {
-  var W = 560, H = 250, L = 50, R = 12, T = 24, B = 34, pw = W - L - R, ph = H - T - B, n = items.length, i;
+  var W = 560, H = 290, L = 56, R = 12, T = 28, B = 38, pw = W - L - R, ph = H - T - B, n = items.length, i;
   if (!n) return '<div class="mk-empty">Sin datos suficientes.</div>';
   var vmin = 0, vmax = 0, bestI = -1, worstI = -1;
   items.forEach(function (it, k) {
@@ -9076,7 +9185,7 @@ function evBars(items, o) {
   tk.ticks.forEach(function (gv) {
     var gy = y(gv);
     svg += '<line x1="' + L + '" x2="' + (L + pw) + '" y1="' + gy.toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="#26303d" stroke-width="0.6" stroke-dasharray="3 4"/>' +
-           '<text x="' + (L - 6) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="10" fill="#6b7a8d" font-family="var(--mono)">' + o.af(gv, tk.step) + '</text>';
+           '<text x="' + (L - 6) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="12" fill="#9fb0c4" font-family="var(--mono)">' + o.af(gv, tk.step) + '</text>';
   });
   svg += '<line x1="' + L + '" x2="' + (L + pw) + '" y1="' + y(0).toFixed(1) + '" y2="' + y(0).toFixed(1) + '" stroke="#8a99ad" stroke-width="1"/>';
   var slot = pw / n, bw = Math.max(6, Math.min(40, slot * 0.62)), step = Math.max(1, Math.ceil(n / Math.max(4, Math.floor(pw / 50))));
@@ -9089,17 +9198,17 @@ function evBars(items, o) {
       svg += '<rect x="' + (cx - bw / 2).toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="3" fill="url(#' + id + (pos ? 'g' : 'r') + ')"' +
              (hot ? ' stroke="' + (pos ? '#00e676' : '#ff3d5a') + '" stroke-width="1.4"' : '') + '><title>' + esc(it.tip) + '</title></rect>';
       if (n <= 12 || hot) {
-        svg += '<text x="' + cx.toFixed(1) + '" y="' + (pos ? top - 5 : top + h + 12).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="' + (pos ? '#00e676' : '#ff5d75') + '" font-family="var(--mono)">' + o.lf(it.v) + '</text>';
+        svg += '<text x="' + cx.toFixed(1) + '" y="' + (pos ? top - 5 : top + h + 12).toFixed(1) + '" text-anchor="middle" font-size="12.5" font-weight="700" fill="' + (pos ? '#00e676' : '#ff5d75') + '" font-family="var(--mono)">' + o.lf(it.v) + '</text>';
       }
     }
-    if (k % step === 0 || k === n - 1) svg += '<text x="' + cx.toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="10" fill="#8a99ad" font-family="var(--mono)">' + esc(it.l) + '</text>';
+    if (k % step === 0 || k === n - 1) svg += '<text x="' + cx.toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="12" fill="#b4c2d3" font-family="var(--mono)">' + esc(it.l) + '</text>';
   });
   return svg + '</svg>';
 }
 
 // Línea + área del valor de la cartera al cierre de cada período
 function evArea(items, o) {
-  var W = 1120, H = 230, L = 62, R = 24, T = 26, B = 34, pw = W - L - R, ph = H - T - B, n = items.length, i;
+  var W = 1120, H = 300, L = 70, R = 30, T = 34, B = 40, pw = W - L - R, ph = H - T - B, n = items.length, i;
   if (!n) return '<div class="mk-empty">Sin datos suficientes.</div>';
   var vmin = Infinity, vmax = -Infinity, iMax = 0, iMin = 0;
   items.forEach(function (it, k) { if (it.v > vmax) { vmax = it.v; iMax = k; } if (it.v < vmin) { vmin = it.v; iMin = k; } });
@@ -9112,7 +9221,7 @@ function evArea(items, o) {
   tk.ticks.forEach(function (gv) {
     var gy = y(gv);
     svg += '<line x1="' + L + '" x2="' + (L + pw) + '" y1="' + gy.toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="#26303d" stroke-width="0.6" stroke-dasharray="3 4"/>' +
-           '<text x="' + (L - 8) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="#6b7a8d" font-family="var(--mono)">' + kfmt(gv) + '</text>';
+           '<text x="' + (L - 8) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="13" fill="#9fb0c4" font-family="var(--mono)">' + kfmt(gv) + '</text>';
   });
   var pts = items.map(function (it, k) { return x(k).toFixed(1) + ',' + y(it.v).toFixed(1); });
   if (n > 1) {
@@ -9121,10 +9230,10 @@ function evArea(items, o) {
   }
   var step = Math.max(1, Math.ceil(n / Math.max(4, Math.floor(pw / 70))));
   items.forEach(function (it, k) {
-    var key = (k === 0 || k === n - 1 || k === iMax || k === iMin);
+    var key = (k === 0 || k === n - 1 || k === iMax || k === iMin), lab = (n <= 14) || key;
     svg += '<circle cx="' + x(k).toFixed(1) + '" cy="' + y(it.v).toFixed(1) + '" r="' + (key ? 4.2 : 2.8) + '" fill="' + (key ? '#04121a' : '#00d4ff') + '" stroke="#00d4ff" stroke-width="2"><title>' + esc(it.tip) + '</title></circle>';
-    if (key && n <= 40) svg += '<text x="' + x(k).toFixed(1) + '" y="' + (y(it.v) - 10).toFixed(1) + '" text-anchor="' + (k === 0 && n > 1 ? 'start' : (k === n - 1 && n > 1 ? 'end' : 'middle')) + '" font-size="11" font-weight="700" fill="#e8eef5" font-family="var(--mono)">' + kfmt(it.v) + '</text>';
-    if (k % step === 0 || k === n - 1) svg += '<text x="' + x(k).toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="10.5" fill="#8a99ad" font-family="var(--mono)">' + esc(it.l) + '</text>';
+    if (lab && n <= 40) svg += '<text x="' + x(k).toFixed(1) + '" y="' + (y(it.v) - 11).toFixed(1) + '" text-anchor="' + (k === 0 && n > 1 ? 'start' : (k === n - 1 && n > 1 ? 'end' : 'middle')) + '" font-size="14" font-weight="700" fill="' + (key ? '#ffffff' : '#c9d6e4') + '" font-family="var(--mono)">' + kfmt(it.v) + '</text>';
+    if (k % step === 0 || k === n - 1) svg += '<text x="' + x(k).toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="13" fill="#b4c2d3" font-family="var(--mono)">' + esc(it.l) + '</text>';
   });
   return svg + '</svg>';
 }
@@ -9139,10 +9248,42 @@ function evKpi(label, val, sub, cls) {
   return '<div class="dz-kpi"><div class="dz-kpi-l">' + label + '</div><div class="dz-kpi-v"' + (cls ? ' style="color:var(--' + cls + ')"' : '') + '>' + val + '</div><div class="dz-dim">' + sub + '</div></div>';
 }
 
+// Desglose del resultado total de la cuenta: abiertas + cerradas − costo de cauciones
+function evReconRender(sumMonths) {
+  var host = $('dzEvRecon'); if (!host) return;
+  var fx = window.pfMepRate || 1, sym = evSym();
+  var conv = function (v, mon) { return toView(v, mon || 'USD', fx); };
+  var sg = function (v) { return (v < 0 ? '−' : '+') + sym + ' ' + num(Math.abs(v), 0); };
+  var cl = function (v) { return v >= 0 ? 'var(--green)' : 'var(--red)'; };
+  var open = 0, closed = 0, nClosed = 0;
+  (window.pfPositions || []).forEach(function (p) { open += conv(pfCalc(p).rendNat, p.moneda); });
+  (pfGetClosedTrades() || []).forEach(function (t) {
+    var pn = (t.pnlNat != null) ? +t.pnlNat : ((+t.precioVenta - +t.precioCompra) * +t.cantidad) || 0;
+    closed += conv(pn, t.moneda); nClosed++;
+  });
+  var a = pfActiveAcct(), cau = a && a.cauciones ? a.cauciones : null;
+  var cauV = cau ? conv(cau.interesTotal || 0, cau.moneda === 'USD' ? 'USD' : 'ARS') : 0;
+  var assets = open + closed, net = assets - cauV;
+  host.innerHTML = '<h4>¿De dónde sale tu resultado? (todo el historial cargado)</h4>' +
+    '<div class="rw"><span>Posiciones abiertas (todavía no vendidas)</span><span style="color:' + cl(open) + '">' + sg(open) + '</span></div>' +
+    '<div class="rw"><span>Operaciones cerradas (' + nClosed + ' ventas)</span><span style="color:' + cl(closed) + '">' + sg(closed) + '</span></div>' +
+    '<div class="rw tot"><span>Resultado de los activos</span><span style="color:' + cl(assets) + '">' + sg(assets) + '</span></div>' +
+    '<div class="rw"><span>Costo financiero de cauciones</span><span style="color:var(--red)">' + (cau ? '−' + sym + ' ' + num(cauV, 0) : 'sin datos') + '</span></div>' +
+    '<div class="rw tot"><span>Resultado neto</span><span style="color:' + cl(net) + '">' + sg(net) + '</span></div>' +
+    (function () {
+      if (sumMonths == null || evCurNow() !== 'ARS') return '';
+      var d = sumMonths - assets;
+      return Math.abs(d) > Math.max(1000, Math.abs(assets) * 0.02)
+        ? '<div class="hint" style="color:var(--yellow)">⚠ Control: los meses del gráfico suman ' + sg(sumMonths) + ' y el resultado de los activos da ' + sg(assets) + ' (diferencia ' + sg(d) + '). Suele deberse a operaciones sin fecha o sin precio, o a precios históricos incompletos.</div>'
+        : '<div class="hint" style="color:var(--green)">✓ Control: los meses del gráfico suman lo mismo que el resultado de los activos.</div>';
+    })() +
+    '<div class="hint">Las cauciones son un costo aparte (intereses): no entran en el rendimiento de las acciones. Si este total no coincide con lo que esperabas, el dato que más suele diferir es «operaciones cerradas»: revisá esa lista abajo.</div>';
+}
+
 function evRender() {
   var host1 = $('dzChartPct'), host2 = $('dzChartNom'), host3 = $('dzChartVal'), note = $('dzEvNote'), st = $('dzEvStatus'), kp = $('dzEvKpis');
   if (!host1 || !host2) return;
-  var all3 = function (h) { host1.innerHTML = host2.innerHTML = h; if (host3) host3.innerHTML = ''; if (kp) kp.innerHTML = ''; };
+  var all3 = function (h) { host1.innerHTML = host2.innerHTML = h; if (host3) host3.innerHTML = ''; if (kp) kp.innerHTML = ''; var rc0 = $('dzEvRecon'), tb0 = $('dzEvTable'); if (rc0) rc0.innerHTML = ''; if (tb0) tb0.innerHTML = ''; };
   var c = collectLots();
   if (!c.lots.length) { all3('<div class="mk-empty">Cargá operaciones con fecha de compra para ver la evolución.</div>'); if (note) note.textContent = ''; return; }
   if (hist.lastErr && !hist.sig) { all3('<div class="mk-empty">⚠ No se pudo traer el historial de precios (' + esc(hist.lastErr.message) + ').</div>'); return; }
@@ -9176,13 +9317,13 @@ function evRender() {
   if (!rows.length) { all3('<div class="mk-empty">No hay datos en ese rango de fechas. Probá con otro período.</div>'); if (st) st.textContent = ''; return; }
 
   var firstIdx = allRows.indexOf(rows[0]), startV = firstIdx > 0 ? allRows[firstIdx - 1].vEnd : 0;
-  var cum = 1, totPnl = 0, anyRet = false, pos = 0, cnt = 0, best = null, worst = null;
+  var cum = 1, totPnl = 0, totCau = 0, hasCauData = false, anyRet = false, pos = 0, cnt = 0, best = null, worst = null;
   var items = rows.map(function (r) {
     if (r.ret != null) {
       cum *= (1 + r.ret); anyRet = true; cnt++; if (r.ret >= 0) pos++;
       if (!best || r.ret > best.ret) best = r; if (!worst || r.ret < worst.ret) worst = r;
     }
-    totPnl += r.pnl;
+    totPnl += r.pnl; totCau += r.cau || 0; if (r.hasCau) hasCauData = true;
     var lab = evLabel(r.ym, annual);
     return {l: lab, rawRet: r.ret, pnl: r.pnl, vEnd: r.vEnd,
             tip: lab + ' · ' + (r.ret == null ? 'rendimiento n/d' : 'rendimiento ' + evSigned(r.ret * 100, 2) + '%') + ' · resultado ' + (r.pnl < 0 ? '−' : '+') + sym + ' ' + num(Math.abs(r.pnl), 0) +
@@ -9202,11 +9343,29 @@ function evRender() {
     evKpi('VALOR DE LA CARTERA', sym + ' ' + num(endV, 0), startV > 0 ? 'al inicio: ' + sym + ' ' + num(startV, 0) : 'al cierre del período') +
     evKpi('MEJOR ' + unit.toUpperCase(), best ? evSigned(best.ret * 100, 1) + '%' : 'n/d', best ? evLabel(best.ym, annual) : '', best ? 'green' : '') +
     evKpi('PEOR ' + unit.toUpperCase(), worst ? evSigned(worst.ret * 100, 1) + '%' : 'n/d', worst ? evLabel(worst.ym, annual) : '', worst ? 'red' : '') +
-    evKpi((annual ? 'AÑOS' : 'MESES') + ' EN POSITIVO', cnt ? pos + ' de ' + cnt : 'n/d', cnt ? Math.round(pos / cnt * 100) + '% del período' : '');
+    evKpi((annual ? 'AÑOS' : 'MESES') + ' EN POSITIVO', cnt ? pos + ' de ' + cnt : 'n/d', cnt ? Math.round(pos / cnt * 100) + '% del período' : '') +
+    evKpi('COSTO DE CAUCIONES', hasCauData ? '−' + sym + ' ' + num(totCau, 0) : 'n/d', hasCauData ? 'intereses pagados en el período' : 'volvé a importar el Excel del broker', hasCauData ? 'red' : '') +
+    evKpi('RESULTADO NETO', hasCauData ? ((totPnl - totCau) < 0 ? '−' : '+') + sym + ' ' + num(Math.abs(totPnl - totCau), 0) : 'n/d', hasCauData ? 'activos − costo de cauciones' : '', hasCauData ? ((totPnl - totCau) >= 0 ? 'green' : 'red') : '');
+
+  evReconRender(months.reduce(function (t, m) { return t + m.pnl; }, 0));
+  var tbl = $('dzEvTable');
+  if (tbl) {
+    var sg2 = function (v) { return (v < 0 ? '−' : '+') + sym + ' ' + num(Math.abs(v), 0); };
+    var cl2 = function (v) { return v >= 0 ? 'var(--green)' : 'var(--red)'; };
+    tbl.innerHTML = '<table class="dz-mtable"><thead><tr><th>' + (annual ? 'Año' : 'Mes') + '</th><th>Valor al cierre</th><th>Compras − ventas</th><th>Resultado</th><th>Rend. %</th>' + (hasCauData ? '<th>Cauciones</th><th>Neto</th>' : '') + '</tr></thead><tbody>' +
+      rows.slice().reverse().map(function (r) {
+        var net = r.pnl - (r.cau || 0);
+        return '<tr><td>' + esc(evLabel(r.ym, annual)) + '</td><td>' + sym + ' ' + num(r.vEnd, 0) + '</td>' +
+          '<td style="color:var(--text-dim)">' + ((r.cf || 0) < 0 ? '−' : '+') + sym + ' ' + num(Math.abs(r.cf || 0), 0) + '</td>' +
+          '<td style="color:' + cl2(r.pnl) + '">' + sg2(r.pnl) + '</td>' +
+          '<td style="color:' + (r.ret == null ? 'var(--text-dim)' : cl2(r.ret)) + ';font-weight:700">' + (r.ret == null ? 'n/d' : evSigned(r.ret * 100, 2) + '%') + '</td>' +
+          (hasCauData ? '<td style="color:var(--red)">' + ((r.cau || 0) ? '−' + sym + ' ' + num(r.cau, 0) : '—') + '</td><td style="color:' + cl2(net) + '">' + sg2(net) + '</td>' : '') + '</tr>';
+      }).join('') + '</tbody></table>';
+  }
 
   if (st) st.textContent = items.length + (annual ? ' años' : ' meses');
   if (note) note.innerHTML = 'Pasá el cursor (o tocá) cada barra o punto para ver el detalle. Verde = ganó, rojo = perdió. Rendimiento por método Modified Dietz (descuenta aportes y retiros según el día en que ocurrieron). ' +
-    'Montos en ' + (cur === 'ARS' ? 'pesos' : 'dólares') + '. ' +
+    'Montos en ' + (cur === 'ARS' ? 'pesos' : 'dólares') + '. El valor de la cartera baja también cuando vendés o retirás plata (ver «Compras − ventas»), no solo cuando perdés. Las cauciones no están dentro del rendimiento de los activos: van aparte en «Cauciones» y «Neto». ' +
     (hist.mep && Object.keys(hist.mep).length ? 'Cada mes se valúa con el MEP de fin de mes.' : '<span style="color:var(--yellow)">Sin MEP histórico: se usa el MEP actual para todos los meses.</span>') +
     ' Precios sin ajustar por dividendos; los dividendos cobrados no se incluyen. No incluye la liquidez, solo los activos.' +
     (c.skipped ? ' <span style="color:var(--yellow)">' + c.skipped + ' operación(es) sin fecha o sin precio quedaron afuera.</span>' : '') +
