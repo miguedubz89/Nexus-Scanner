@@ -1904,7 +1904,6 @@ a.dz-news:hover{background:var(--bg3)}
               <div><div class="dz-sub" id="dzSubNom">Ganancia o pérdida de cada mes</div><div id="dzChartNom"></div></div>
             </div>
             <div style="margin-top:14px"><div class="dz-sub" id="dzSubVal">Valor de la cartera</div><div id="dzChartVal"></div></div>
-            <div style="margin-top:14px;overflow-x:auto"><div class="dz-sub">Detalle de cada período</div><div id="dzEvTable"></div></div>
           </div>
           <div class="dz-note" id="dzEvNote"></div>
         </div>
@@ -9166,7 +9165,7 @@ function evK(v) { return (v > 0 ? '+' : '') + kfmt(v); }
 
 // Barras con etiqueta de valor, mejor/peor período resaltados y un solo eje (fácil de leer)
 function evBars(items, o) {
-  var W = 560, H = 290, L = 56, R = 12, T = 28, B = 38, pw = W - L - R, ph = H - T - B, n = items.length, i;
+  var W = 560, H = 250, L = 50, R = 12, T = 24, B = 34, pw = W - L - R, ph = H - T - B, n = items.length, i;
   if (!n) return '<div class="mk-empty">Sin datos suficientes.</div>';
   var vmin = 0, vmax = 0, bestI = -1, worstI = -1;
   items.forEach(function (it, k) {
@@ -9185,7 +9184,7 @@ function evBars(items, o) {
   tk.ticks.forEach(function (gv) {
     var gy = y(gv);
     svg += '<line x1="' + L + '" x2="' + (L + pw) + '" y1="' + gy.toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="#26303d" stroke-width="0.6" stroke-dasharray="3 4"/>' +
-           '<text x="' + (L - 6) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="12" fill="#9fb0c4" font-family="var(--mono)">' + o.af(gv, tk.step) + '</text>';
+           '<text x="' + (L - 6) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="10" fill="#6b7a8d" font-family="var(--mono)">' + o.af(gv, tk.step) + '</text>';
   });
   svg += '<line x1="' + L + '" x2="' + (L + pw) + '" y1="' + y(0).toFixed(1) + '" y2="' + y(0).toFixed(1) + '" stroke="#8a99ad" stroke-width="1"/>';
   var slot = pw / n, bw = Math.max(6, Math.min(40, slot * 0.62)), step = Math.max(1, Math.ceil(n / Math.max(4, Math.floor(pw / 50))));
@@ -9198,17 +9197,17 @@ function evBars(items, o) {
       svg += '<rect x="' + (cx - bw / 2).toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="3" fill="url(#' + id + (pos ? 'g' : 'r') + ')"' +
              (hot ? ' stroke="' + (pos ? '#00e676' : '#ff3d5a') + '" stroke-width="1.4"' : '') + '><title>' + esc(it.tip) + '</title></rect>';
       if (n <= 12 || hot) {
-        svg += '<text x="' + cx.toFixed(1) + '" y="' + (pos ? top - 5 : top + h + 12).toFixed(1) + '" text-anchor="middle" font-size="12.5" font-weight="700" fill="' + (pos ? '#00e676' : '#ff5d75') + '" font-family="var(--mono)">' + o.lf(it.v) + '</text>';
+        svg += '<text x="' + cx.toFixed(1) + '" y="' + (pos ? top - 5 : top + h + 12).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="' + (pos ? '#00e676' : '#ff5d75') + '" font-family="var(--mono)">' + o.lf(it.v) + '</text>';
       }
     }
-    if (k % step === 0 || k === n - 1) svg += '<text x="' + cx.toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="12" fill="#b4c2d3" font-family="var(--mono)">' + esc(it.l) + '</text>';
+    if (k % step === 0 || k === n - 1) svg += '<text x="' + cx.toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="10" fill="#8a99ad" font-family="var(--mono)">' + esc(it.l) + '</text>';
   });
   return svg + '</svg>';
 }
 
 // Línea + área del valor de la cartera al cierre de cada período
 function evArea(items, o) {
-  var W = 1120, H = 300, L = 70, R = 30, T = 34, B = 40, pw = W - L - R, ph = H - T - B, n = items.length, i;
+  var W = 1120, H = 230, L = 62, R = 24, T = 26, B = 34, pw = W - L - R, ph = H - T - B, n = items.length, i;
   if (!n) return '<div class="mk-empty">Sin datos suficientes.</div>';
   var vmin = Infinity, vmax = -Infinity, iMax = 0, iMin = 0;
   items.forEach(function (it, k) { if (it.v > vmax) { vmax = it.v; iMax = k; } if (it.v < vmin) { vmin = it.v; iMin = k; } });
@@ -9221,7 +9220,7 @@ function evArea(items, o) {
   tk.ticks.forEach(function (gv) {
     var gy = y(gv);
     svg += '<line x1="' + L + '" x2="' + (L + pw) + '" y1="' + gy.toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="#26303d" stroke-width="0.6" stroke-dasharray="3 4"/>' +
-           '<text x="' + (L - 8) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="13" fill="#9fb0c4" font-family="var(--mono)">' + kfmt(gv) + '</text>';
+           '<text x="' + (L - 8) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="#6b7a8d" font-family="var(--mono)">' + kfmt(gv) + '</text>';
   });
   var pts = items.map(function (it, k) { return x(k).toFixed(1) + ',' + y(it.v).toFixed(1); });
   if (n > 1) {
@@ -9232,8 +9231,8 @@ function evArea(items, o) {
   items.forEach(function (it, k) {
     var key = (k === 0 || k === n - 1 || k === iMax || k === iMin), lab = (n <= 14) || key;
     svg += '<circle cx="' + x(k).toFixed(1) + '" cy="' + y(it.v).toFixed(1) + '" r="' + (key ? 4.2 : 2.8) + '" fill="' + (key ? '#04121a' : '#00d4ff') + '" stroke="#00d4ff" stroke-width="2"><title>' + esc(it.tip) + '</title></circle>';
-    if (lab && n <= 40) svg += '<text x="' + x(k).toFixed(1) + '" y="' + (y(it.v) - 11).toFixed(1) + '" text-anchor="' + (k === 0 && n > 1 ? 'start' : (k === n - 1 && n > 1 ? 'end' : 'middle')) + '" font-size="14" font-weight="700" fill="' + (key ? '#ffffff' : '#c9d6e4') + '" font-family="var(--mono)">' + kfmt(it.v) + '</text>';
-    if (k % step === 0 || k === n - 1) svg += '<text x="' + x(k).toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="13" fill="#b4c2d3" font-family="var(--mono)">' + esc(it.l) + '</text>';
+    if (lab && n <= 40) svg += '<text x="' + x(k).toFixed(1) + '" y="' + (y(it.v) - 11).toFixed(1) + '" text-anchor="' + (k === 0 && n > 1 ? 'start' : (k === n - 1 && n > 1 ? 'end' : 'middle')) + '" font-size="11" font-weight="700" fill="' + (key ? '#e8eef5' : '#9fb0c4') + '" font-family="var(--mono)">' + kfmt(it.v) + '</text>';
+    if (k % step === 0 || k === n - 1) svg += '<text x="' + x(k).toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="10.5" fill="#8a99ad" font-family="var(--mono)">' + esc(it.l) + '</text>';
   });
   return svg + '</svg>';
 }
@@ -9283,7 +9282,7 @@ function evReconRender(sumMonths) {
 function evRender() {
   var host1 = $('dzChartPct'), host2 = $('dzChartNom'), host3 = $('dzChartVal'), note = $('dzEvNote'), st = $('dzEvStatus'), kp = $('dzEvKpis');
   if (!host1 || !host2) return;
-  var all3 = function (h) { host1.innerHTML = host2.innerHTML = h; if (host3) host3.innerHTML = ''; if (kp) kp.innerHTML = ''; var rc0 = $('dzEvRecon'), tb0 = $('dzEvTable'); if (rc0) rc0.innerHTML = ''; if (tb0) tb0.innerHTML = ''; };
+  var all3 = function (h) { host1.innerHTML = host2.innerHTML = h; if (host3) host3.innerHTML = ''; if (kp) kp.innerHTML = ''; var rc0 = $('dzEvRecon'); if (rc0) rc0.innerHTML = ''; };
   var c = collectLots();
   if (!c.lots.length) { all3('<div class="mk-empty">Cargá operaciones con fecha de compra para ver la evolución.</div>'); if (note) note.textContent = ''; return; }
   if (hist.lastErr && !hist.sig) { all3('<div class="mk-empty">⚠ No se pudo traer el historial de precios (' + esc(hist.lastErr.message) + ').</div>'); return; }
@@ -9348,24 +9347,10 @@ function evRender() {
     evKpi('RESULTADO NETO', hasCauData ? ((totPnl - totCau) < 0 ? '−' : '+') + sym + ' ' + num(Math.abs(totPnl - totCau), 0) : 'n/d', hasCauData ? 'activos − costo de cauciones' : '', hasCauData ? ((totPnl - totCau) >= 0 ? 'green' : 'red') : '');
 
   evReconRender(months.reduce(function (t, m) { return t + m.pnl; }, 0));
-  var tbl = $('dzEvTable');
-  if (tbl) {
-    var sg2 = function (v) { return (v < 0 ? '−' : '+') + sym + ' ' + num(Math.abs(v), 0); };
-    var cl2 = function (v) { return v >= 0 ? 'var(--green)' : 'var(--red)'; };
-    tbl.innerHTML = '<table class="dz-mtable"><thead><tr><th>' + (annual ? 'Año' : 'Mes') + '</th><th>Valor al cierre</th><th>Compras − ventas</th><th>Resultado</th><th>Rend. %</th>' + (hasCauData ? '<th>Cauciones</th><th>Neto</th>' : '') + '</tr></thead><tbody>' +
-      rows.slice().reverse().map(function (r) {
-        var net = r.pnl - (r.cau || 0);
-        return '<tr><td>' + esc(evLabel(r.ym, annual)) + '</td><td>' + sym + ' ' + num(r.vEnd, 0) + '</td>' +
-          '<td style="color:var(--text-dim)">' + ((r.cf || 0) < 0 ? '−' : '+') + sym + ' ' + num(Math.abs(r.cf || 0), 0) + '</td>' +
-          '<td style="color:' + cl2(r.pnl) + '">' + sg2(r.pnl) + '</td>' +
-          '<td style="color:' + (r.ret == null ? 'var(--text-dim)' : cl2(r.ret)) + ';font-weight:700">' + (r.ret == null ? 'n/d' : evSigned(r.ret * 100, 2) + '%') + '</td>' +
-          (hasCauData ? '<td style="color:var(--red)">' + ((r.cau || 0) ? '−' + sym + ' ' + num(r.cau, 0) : '—') + '</td><td style="color:' + cl2(net) + '">' + sg2(net) + '</td>' : '') + '</tr>';
-      }).join('') + '</tbody></table>';
-  }
 
   if (st) st.textContent = items.length + (annual ? ' años' : ' meses');
   if (note) note.innerHTML = 'Pasá el cursor (o tocá) cada barra o punto para ver el detalle. Verde = ganó, rojo = perdió. Rendimiento por método Modified Dietz (descuenta aportes y retiros según el día en que ocurrieron). ' +
-    'Montos en ' + (cur === 'ARS' ? 'pesos' : 'dólares') + '. El valor de la cartera baja también cuando vendés o retirás plata (ver «Compras − ventas»), no solo cuando perdés. Las cauciones no están dentro del rendimiento de los activos: van aparte en «Cauciones» y «Neto». ' +
+    'Montos en ' + (cur === 'ARS' ? 'pesos' : 'dólares') + '. El valor de la cartera baja también cuando vendés o retirás plata, no solo cuando perdés. Las cauciones no están dentro del rendimiento de los activos: van aparte en «Costo de cauciones» y «Resultado neto». ' +
     (hist.mep && Object.keys(hist.mep).length ? 'Cada mes se valúa con el MEP de fin de mes.' : '<span style="color:var(--yellow)">Sin MEP histórico: se usa el MEP actual para todos los meses.</span>') +
     ' Precios sin ajustar por dividendos; los dividendos cobrados no se incluyen. No incluye la liquidez, solo los activos.' +
     (c.skipped ? ' <span style="color:var(--yellow)">' + c.skipped + ' operación(es) sin fecha o sin precio quedaron afuera.</span>' : '') +
