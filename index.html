@@ -1990,7 +1990,7 @@ a.dz-news:hover{background:var(--bg3)}
   </div>
 </div>
 
-<div class="pf-modal-overlay" id="pfModalOverlay" onclick="pfCloseModal(event)">
+<div class="pf-modal-overlay" id="pfModalOverlay">
   <div class="pf-modal">
     <div class="pf-modal-header">
       <div class="pf-modal-title" id="pfModalTitle">＋ AGREGAR POSICIÓN</div>
@@ -2031,7 +2031,7 @@ a.dz-news:hover{background:var(--bg3)}
 </div>
 
 <!-- ═══ MODAL LIQUIDEZ ═══ -->
-<div class="pf-modal-overlay" id="pfLiqOverlay" onclick="pfCloseLiqModal(event)">
+<div class="pf-modal-overlay" id="pfLiqOverlay">
   <div class="pf-modal">
     <div class="pf-modal-header">
       <div class="pf-modal-title">💧 LIQUIDEZ</div>
@@ -2069,7 +2069,7 @@ a.dz-news:hover{background:var(--bg3)}
 </div>
 
 <!-- ═══ MODAL REGISTRAR VENTA ═══ -->
-<div class="pf-modal-overlay" id="pfSellModalOverlay" onclick="pfCloseSellModal(event)">
+<div class="pf-modal-overlay" id="pfSellModalOverlay">
   <div class="pf-modal">
     <div class="pf-modal-header">
       <div class="pf-modal-title">💰 REGISTRAR VENTA — <span id="pfSellTicker">?</span></div>
@@ -2110,7 +2110,7 @@ a.dz-news:hover{background:var(--bg3)}
 </div>
 
 <!-- ═══ MODAL IMPORTAR CSV DEL BROKER ═══ -->
-<div class="pf-modal-overlay" id="pfImportOverlay" onclick="pfCloseImportModal(event)">
+<div class="pf-modal-overlay" id="pfImportOverlay">
   <div class="pf-modal">
     <div class="pf-modal-header">
       <div class="pf-modal-title">⇪ IMPORTAR CSV DEL BROKER</div>
@@ -5075,7 +5075,10 @@ function closeTVModal(e) {
 document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape') {
     closeTVNow();
-    pfCloseSellModalForce();
+    var ae = document.activeElement;
+    var typing = ae && ae.closest && ae.closest('.pf-modal') && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
+    if (!typing) pfCloseSellModalForce();
+    else ae.blur(); // primer Esc saca el foco, el segundo cierra
   }
 });
 
@@ -7366,7 +7369,7 @@ function pfEditPosition(id) {
 }
 
 function pfCloseModal(e) { if(e&&e.target===document.getElementById('pfModalOverlay'))pfCloseModalForce(); }
-function pfCloseModalForce() { document.getElementById('pfModalOverlay').classList.remove('open'); }
+function pfCloseModalForce() { document.getElementById('pfModalOverlay').classList.remove('open'); setTimeout(pfFlushPendingRender, 0); }
 
 // Registrar cierre del overlay solo al hacer mousedown directamente en el fondo (no en el modal)
 (function(){
@@ -7382,13 +7385,21 @@ function pfCloseModalForce() { document.getElementById('pfModalOverlay').classLi
   });
 })();
 
-// Sell modal overlay dismiss
+// Cierre por click afuera de los modales de Cartera: SOLO si el mousedown Y el click
+// ocurrieron sobre el fondo oscuro (así arrastrar para seleccionar texto en un input
+// y soltar afuera, o usar el calendario de fecha, no cierra el cuadro).
 (function(){
-  var overlay = document.getElementById('pfSellModalOverlay');
-  if (!overlay) return;
-  var _down = false;
-  overlay.addEventListener('mousedown', function(e){ _down = (e.target === overlay); });
-  overlay.addEventListener('click', function(e){ if (_down && e.target === overlay) pfCloseSellModalForce(); _down = false; });
+  [['pfSellModalOverlay', function(){ pfCloseSellModalForce(); }],
+   ['pfLiqOverlay',       function(){ pfCloseLiqModalForce(); }],
+   ['pfImportOverlay',    function(){ pfCloseImportForce(); }]
+  ].forEach(function(pair){
+    var overlay = document.getElementById(pair[0]);
+    if (!overlay) return;
+    var down = false;
+    overlay.addEventListener('mousedown',  function(e){ down = (e.target === overlay); });
+    overlay.addEventListener('touchstart', function(e){ down = (e.target === overlay); }, {passive:true});
+    overlay.addEventListener('click',      function(e){ if (down && e.target === overlay) pair[1](); down = false; });
+  });
 })();
 
 function pfSavePosition() {
@@ -7516,6 +7527,7 @@ function pfCloseSellModal(e) {
 }
 function pfCloseSellModalForce() {
   document.getElementById('pfSellModalOverlay').classList.remove('open');
+  setTimeout(pfFlushPendingRender, 0);
 }
 
 // ── PREVIEW P&L EN TIEMPO REAL ────────────────────────────────
@@ -8228,7 +8240,13 @@ function pfRefreshLivePrices() {
   // Deduplicar
   tickers=tickers.filter(function(t,i,a){return a.indexOf(t)===i;});
   if(!tickers.length)return;
-  pfFetchLivePrices(tickers, function(){ pfRenderAll(); }, monedaMap);
+  pfFetchLivePrices(tickers, function(){
+    if (pfAnyModalOpen()) { window._pfRenderPending = true; return; } // no tocar la pantalla mientras se carga una orden
+    pfRenderAll();
+  }, monedaMap);
+}
+function pfFlushPendingRender() {
+  if (window._pfRenderPending && !pfAnyModalOpen()) { window._pfRenderPending = false; pfRenderAll(); }
 }
 
 // ── REFRESH MANUAL con feedback visual ────────────────────
@@ -8798,7 +8816,7 @@ function pfInit() {
 var _pfLiveInterval = null;
 var PF_LIVE_REFRESH_MS = 30000;
 function pfAnyModalOpen() {
-  var ids = ['pfModalOverlay', 'pfSellModalOverlay', 'pfImportOverlay'];
+  var ids = ['pfModalOverlay', 'pfSellModalOverlay', 'pfImportOverlay', 'pfLiqOverlay'];
   return ids.some(function(id){
     var el = document.getElementById(id);
     return el && el.classList.contains('open');
