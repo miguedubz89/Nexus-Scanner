@@ -6926,7 +6926,10 @@ function pfExpandAll() {
 function pfLotRowsHtml(pos, c) {
   var lots = pfLotesOf(pos).slice().sort(function(a, b){ return (a.fecha || '').localeCompare(b.fecha || ''); });
   var pa = c.pa, mon = pos.moneda || 'USD', html = '';
+  var ratio = pfViewCurrency === 'USD' ? pfRatioOf(pos) : null;
+  var accAct = ratio ? pfAccionActual(pos, ratio) : null;
   lots.forEach(function(l, i) {
+    var accC = ratio ? pfAccionCompra(l, ratio) : null;
     var cost = l.qty * l.precio, val = l.qty * pa, pnl = val - cost, pct = cost > 0 ? pnl / cost * 100 : 0;
     var col = pnl >= 0 ? 'var(--green)' : 'var(--red)', sg = pnl >= 0 ? '+' : '';
     var f = '—'; if (l.fecha) { try { f = new Date(l.fecha + 'T12:00:00').toLocaleDateString('es-AR', {day:'2-digit', month:'2-digit', year:'2-digit'}); } catch(e){} }
@@ -6934,8 +6937,8 @@ function pfLotRowsHtml(pos, c) {
     html += '<tr class="pf-lot-row"><td></td>' +
       '<td><span class="pf-lot-tag">└ Compra ' + (i + 1) + ' de ' + lots.length + '</span></td>' +
       '<td>' + pfFmt(l.qty, 2) + '</td>' +
-      '<td>' + pfFmtDisplay(pfToView(l.precio, mon)) + '</td>' +
-      '<td>' + pfFmtDisplay(pfToView(pa, mon)) + '</td>' +
+      '<td>' + pfFmtDisplay(pfToView(l.precio, mon)) + pfAccionHtml(accC, ratio) + '</td>' +
+      '<td>' + pfFmtDisplay(pfToView(pa, mon)) + pfAccionHtml(accAct, ratio) + '</td>' +
       '<td>' + pfFmtDisplay(pfToView(cost, mon)) + '</td>' +
       '<td style="color:var(--text-bright)">' + pfFmtDisplay(pfToView(val, mon)) + '</td>' +
       '<td style="color:' + col + '">' + sg + pfFmtDisplay(pfToView(pnl, mon)) + '</td>' +
@@ -6945,6 +6948,72 @@ function pfLotRowsHtml(pos, c) {
       '<td style="text-align:center"><button class="pf-action-btn sell" data-pid="' + pos.id + '" data-lid="' + l.id + '" onclick="pfOpenSellModal(this.dataset.pid,this.dataset.lid)" title="Vender solo esta compra">💰</button></td></tr>';
   });
   return html;
+}
+
+// ── PRECIO DE LA ACCIÓN COMPLETA EN USD (CEDEAR × ratio ÷ CCL) ──
+// Cada compra usa el CCL de SU fecha; el precio actual usa el CCL de hoy.
+var pfCclHist = [];          // [{fecha:'YYYY-MM-DD', v: venta}] ordenado por fecha
+var _pfAccState = 0;         // 0 sin pedir · 1 pidiendo · 2 listo
+function pfAccionInit() {
+  if (_pfAccState) return;
+  _pfAccState = 1;
+  var hist = fetch('https://api.argentinadatos.com/v1/cotizaciones/dolares/contadoconliqui', {signal: AbortSignal.timeout(15000)})
+    .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function(d){
+      pfCclHist = d.map(function(x){ return {fecha: String(x.fecha).slice(0,10), v: parseFloat(x.venta || x.compra)}; })
+        .filter(function(x){ return x.v > 0; })
+        .sort(function(a, b){ return a.fecha.localeCompare(b.fecha); });
+    })
+    .catch(function(e){ console.warn('[DUBZ] Sin CCL histórico:', e); });
+  Promise.all([hist, cedearRatiosLoaded ? null : fetchCedearRatios(), cclRate ? null : fetchCclAuto()]).then(function(){
+    _pfAccState = 2;
+    pfRenderTable();
+    // si faltó algo, permitir reintentar en un minuto
+    if (!cedearRatiosLoaded || !pfCclHist.length || !cclRate) setTimeout(function(){ _pfAccState = 0; }, 60000);
+  });
+}
+// Ratio solo para CEDEARs cargados en pesos (las posiciones en USD ya son la acción)
+function pfRatioOf(pos) {
+  if (pos.moneda !== 'ARS') return null;
+  var tk = (pos.ticker || '').toUpperCase().replace('.BA', '');
+  if (isArgentineTicker(tk)) return null;
+  return CEDEAR_RATIOS[tk] || null;
+}
+// CCL vigente en una fecha (o el último hábil anterior)
+function pfCclEn(fecha) {
+  var lo = 0, hi = pfCclHist.length - 1, res = null;
+  while (lo <= hi) {
+    var m = (lo + hi) >> 1;
+    if (pfCclHist[m].fecha <= fecha) { res = pfCclHist[m].v; lo = m + 1; } else hi = m - 1;
+  }
+  return res;
+}
+function pfAccionCompra(lot, ratio) {
+  var ccl = lot.fecha ? pfCclEn(lot.fecha) : null;
+  var approx = !ccl;
+  ccl = ccl || cclRate;
+  return ccl ? {v: lot.precio * ratio / ccl, ccl: ccl, approx: approx} : null;
+}
+// PPC de la acción en USD: promedio ponderado por cantidad de cada compra
+function pfAccionPPC(pos, ratio) {
+  var q = 0, t = 0, approx = false, ok = true;
+  pfLotesOf(pos).forEach(function(l){
+    var a = pfAccionCompra(l, ratio);
+    if (!a) { ok = false; return; }
+    q += l.qty; t += l.qty * a.v; approx = approx || a.approx;
+  });
+  return ok && q > 0 ? {v: t / q, approx: approx} : null;
+}
+function pfAccionActual(pos, ratio) {
+  var c = pfLiveCache[(pos.ticker || '').toUpperCase()];
+  return (c && c.priceARS && cclRate) ? {v: c.priceARS * ratio / cclRate, ccl: cclRate} : null;
+}
+// Línea chica debajo del precio del CEDEAR (solo en vista USD)
+function pfAccionHtml(a, ratio) {
+  if (!a) return '';
+  var tip = 'CEDEAR en $ × ratio ' + ratio + ':1 ÷ CCL' + (a.ccl ? ' $' + pfFmt(a.ccl, 2) : ' de cada compra') +
+    (a.approx ? ' · falta la fecha o el CCL histórico: se usó el CCL de hoy' : '');
+  return '<br><span style="font-size:10px;color:var(--accent);white-space:nowrap" title="' + tip + '">acción ' + (a.approx ? '≈ ' : '') + 'U$D ' + pfFmt(a.v, 2) + '</span>';
 }
 
 // ── CÁLCULO de una posición — devuelve todo en moneda NATIVA ─
@@ -7185,6 +7254,7 @@ function pfRenderDistribution() {
 function pfApplyFilters() { pfRenderTable(); }
 
 function pfRenderTable() {
+  if (pfViewCurrency === 'USD' && pfPositions.length) pfAccionInit();
   var query = ((document.getElementById('pfSearch')||{}).value || '').toUpperCase();
   var favs  = []; try { favs = JSON.parse(localStorage.getItem('dubz_pf_favs')||'[]'); } catch(e){}
   var list  = pfPositions.slice();
@@ -7263,6 +7333,10 @@ function pfRenderTable() {
     if (pos.fecha) { try { fechaStr = new Date(pos.fecha+'T12:00:00').toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'2-digit'}); } catch(e){} }
     var nombre = pos.nombre ? '<br><span style="font-size:10px;color:var(--text-dim)">'+pos.nombre+'</span>' : '';
 
+    var ratio = pfViewCurrency === 'USD' ? pfRatioOf(pos) : null;
+    var accPPC = ratio ? pfAccionPPC(pos, ratio) : null;
+    var accAct = ratio ? pfAccionActual(pos, ratio) : null;
+
     var pid = pos.id;
     var nLots = pfLotesOf(pos).length;
     var lotBtn = nLots > 1
@@ -7278,8 +7352,8 @@ function pfRenderTable() {
         '<div style="margin-left:4px">'+liveBadge+'</div>'+
       '</div></td>'+
       '<td>'+pfFmt(parseFloat(pos.cantidad)||0, 2)+'</td>'+
-      '<td>'+pfFmtDisplay(c.pcView)+'</td>'+
-      '<td>'+pfFmtDisplay(c.paView)+chgHtml+'</td>'+
+      '<td>'+pfFmtDisplay(c.pcView)+pfAccionHtml(accPPC, ratio)+'</td>'+
+      '<td>'+pfFmtDisplay(c.paView)+pfAccionHtml(accAct, ratio)+chgHtml+'</td>'+
       '<td>'+pfFmtDisplay(c.costView)+'</td>'+
       '<td style="color:var(--text-bright)">'+pfFmtDisplay(c.valView)+'</td>'+
       '<td style="color:'+rColor+'">'+rSign+pfFmtDisplay(c.rendView)+'</td>'+
